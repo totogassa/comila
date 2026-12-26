@@ -43,7 +43,9 @@ function desenhar() {
 }
 `;
 
+// "fora" é um jogo com página própria: "site" é o caminho dele aqui no repositório; "claude", a página no claude.ai.
 const JOGOS_DA_CASA = [
+{ id: 'comila', title: 'Comila', desc: 'Macacos perdidos em uma floresta de bananas em 3D, e um gorila que não divide nada. Jogue com amigos ou treine com bots.', controls: 'No computador, WASD anda, o mouse gira a câmera e clique ataca. No celular, deite o aparelho: o lado esquerdo anda e o direito gira a câmera.', fora: { site: '../index.html', claude: 'https://claude.ai/artifact/63pbVSDnnmH7Thm6z3ZMt4' } },
 { id: 'corrida', title: 'Corrida do balão', desc: 'O balãozinho fugiu da festa. Pule os cactos e pegue as estrelas.', controls: 'Espaço, seta para cima ou toque para pular. Dá para pular duas vezes.', code: `const CHAO = 330;
 let j, cactos, estrelas, vel, prox, proxEstrela, tempo;
 

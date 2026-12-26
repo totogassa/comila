@@ -113,9 +113,9 @@ const SETAS = { cima: 'M10 3 18 16H2Z', esquerda: 'M3 10 16 2V18Z', direita: 'M1
 function criarPalco(alvo, ouvintes = {}) {
   alvo.innerHTML = `<div class="palco"><div class="moldura"></div>
     <div class="controle"><div class="cruz">${['', 'cima', '', 'esquerda', '', 'direita', '', 'baixo', ''].map(n => n ? `<button type="button" data-t="${n}" aria-label="${n}"><svg viewBox="0 0 20 20"><path d="${SETAS[n]}"/></svg></button>` : '<i></i>').join('')}</div><button type="button" class="acao" data-t="acao">Ação</button></div>
-    <div class="palco-pe"><button type="button" data-r>Recomeçar</button><button type="button" data-c>Tela cheia</button></div></div>`;
+    <div class="palco-pe"><button type="button" data-r>Recomeçar</button><button type="button" class="cheio" data-c><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 8V3h5M12 3h5v5M17 12v5h-5M8 17H3v-5" fill="none" stroke="currentColor" stroke-width="2.5"/></svg><span>Tela cheia</span></button></div></div>`;
   const palco = alvo.firstElementChild, moldura = palco.querySelector('.moldura'), controle = palco.querySelector('.controle');
-  let quadro = null, codigo = '', pedidoFoto = null;
+  let quadro = null, codigo = '', pedidoFoto = null, recomecar = null, embutido = null;
   const enviar = m => quadro?.contentWindow?.postMessage(m, '*');
   controle.querySelectorAll('[data-t]').forEach(b => {
     const m = ativo => e => { e.preventDefault(); b.classList.toggle('on', ativo); enviar({ gp: 'tecla', nome: b.dataset.t, ativo }); };
@@ -135,20 +135,53 @@ function criarPalco(alvo, ouvintes = {}) {
   addEventListener('message', aoReceber);
   const p = {
     rodar(c) {
-      codigo = c; moldura.replaceChildren();
+      codigo = c; recomecar = () => p.rodar(c); moldura.replaceChildren();
       quadro = document.createElement('iframe');
       quadro.setAttribute('sandbox', 'allow-scripts'); quadro.title = 'Jogo'; quadro.srcdoc = paginaDoJogo(c);
       moldura.append(quadro);
       controle.classList.toggle('usa', /\b(tecla|apertou)\s*\(/.test(c));
     },
-    espera(html) { quadro = null; codigo = ''; moldura.innerHTML = `<div class="espera">${html}</div>`; },
+    // Jogo com página própria (o Comila): no site abre do repositório; no claude.ai, a página dele aparece embutida.
+    async abrirFora(g) {
+      recomecar = () => p.abrirFora(g); quadro = null; embutido?.remove(); embutido = null;
+      const caixa = document.createElement(noClaude ? 'div' : 'iframe');
+      caixa.className = 'fora'; caixa.title = g.title; moldura.replaceChildren(caixa);
+      if (!noClaude) {
+        caixa.allow = 'fullscreen; autoplay; clipboard-write';
+        caixa.onload = () => { caixa.focus(); ouvintes.comecou?.(); };
+        caixa.src = g.fora.site; return;
+      }
+      caixa.innerHTML = `<a href="${esc(g.fora.claude)}" target="_blank" rel="noopener">Abrir o ${esc(g.title)} na página dele</a>`;
+      try {
+        const embed = await window.claude.use('embed');
+        if (!caixa.isConnected) return;
+        const e = await embed?.render?.(caixa, { server: 'Artifacts', tool: 'render_artifact', input: { slug: g.fora.claude } });
+        if (!e) return;
+        if (!caixa.isConnected) return e.remove();
+        embutido = e;
+        const viu = s => { if (s === 'live') ouvintes.comecou?.(); };
+        viu(e.status); e.onStatus?.(s => viu(s?.status));
+      } catch (_) { /* fica o link */ }
+    },
+    espera(html) { quadro = null; recomecar = null; codigo = ''; moldura.innerHTML = `<div class="espera">${html}</div>`; },
     foto: () => new Promise(r => { if (!quadro) return r(null); pedidoFoto = r; enviar({ gp: 'foto' }); setTimeout(() => { if (pedidoFoto === r) { pedidoFoto = null; r(null); } }, 1500); }),
-    fim() { removeEventListener('message', aoReceber); alvo.replaceChildren(); }
+    fim() { removeEventListener('message', aoReceber); document.removeEventListener('fullscreenchange', aoMudar); removeEventListener('keydown', aoEsc); if (palco.classList.contains('cheia')) porCheia(false); embutido?.remove(); embutido = null; alvo.replaceChildren(); }
   };
-  palco.querySelector('[data-r]').onclick = () => { if (codigo) p.rodar(codigo); };
+  palco.querySelector('[data-r]').onclick = () => recomecar?.();
   const cheia = palco.querySelector('[data-c]');
-  cheia.hidden = !palco.requestFullscreen;
-  cheia.onclick = () => (document.fullscreenElement ? document.exitFullscreen() : palco.requestFullscreen()).catch(() => recado('Este navegador não deixou abrir em tela cheia.'));
+  // O palco cobre a página inteira; onde o navegador deixa, a página também cobre o aparelho.
+  // Assim funciona no iPhone, que só permite tela cheia para vídeos.
+  function porCheia(v) {
+    palco.classList.toggle('cheia', v); document.documentElement.classList.toggle('tem-cheia', v);
+    cheia.lastElementChild.textContent = v ? 'Sair da tela cheia' : 'Tela cheia';
+    if (v) document.documentElement.requestFullscreen?.()?.catch(() => {});
+    else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    moldura.querySelector('iframe')?.focus();
+  }
+  const aoMudar = () => { if (!document.fullscreenElement && palco.classList.contains('cheia')) porCheia(false); };
+  const aoEsc = e => { if (e.key === 'Escape' && palco.classList.contains('cheia')) porCheia(false); };
+  document.addEventListener('fullscreenchange', aoMudar); addEventListener('keydown', aoEsc);
+  cheia.onclick = () => porCheia(!palco.classList.contains('cheia'));
   return p;
 }
 
@@ -253,8 +286,9 @@ async function abrirJogo(id) {
   jogo = g;
   $('v-jogo').innerHTML = `<div class="jogo"><div class="jogo-info"><div id="j-palco"></div><h1>${esc(g.title)}</h1>
     <p class="miudo">por ${esc(g.nick)}${g.from ? '. ' + esc(g.from) : ''}</p>${g.desc ? `<p>${esc(g.desc)}</p>` : ''}${g.controls ? `<p><b>Como jogar:</b> ${esc(g.controls)}</p>` : ''}
-    <div class="linha"><button id="j-curtir" class="cheio"></button><button id="j-remix">Fazer minha versão</button><button id="j-link">Convidar alguém</button>${dono && g.uid !== 'casa' && g.uid !== eu ? '<button id="j-tirar">Tirar da festa</button>' : ''}</div></div>
-    <aside class="jogo-lado"><h2>Recordes</h2><div id="j-placar"></div></aside></div>`;
+    <div class="linha"><button id="j-curtir" class="cheio"></button>${g.fora ? '' : '<button id="j-remix">Fazer minha versão</button>'}<button id="j-link">Convidar alguém</button>${dono && g.uid !== 'casa' && g.uid !== eu ? '<button id="j-tirar">Tirar da festa</button>' : ''}</div></div>
+    ${g.fora ? '' : '<aside class="jogo-lado"><h2>Recordes</h2><div id="j-placar"></div></aside>'}</div>`;
+  $('v-jogo').firstElementChild.classList.toggle('largo', !!g.fora);
   let contou = false;
   palcoJogo = criarPalco($('j-palco'), {
     comecou() { if (!contou) { contou = true; gravarPartida({ plays: { [g.key]: (Number(meu('plays')[g.key]) || 0) + 1 } }); } },
@@ -267,7 +301,7 @@ async function abrirJogo(id) {
     const v = !meu('likes')[g.key];
     await gravarPartida({ likes: { [g.key]: v } }); atualizarListas();
   };
-  $('j-remix').onclick = async () => {
+  if ($('j-remix')) $('j-remix').onclick = async () => {
     try {
       const id = novoId();
       salvarRascunho({ id, title: (g.title + ' 2').slice(0, 60), desc: g.desc, controls: g.controls, code: await codigoDe(g), cover: null, from: `Versão de ${g.title}, por ${g.nick}`, chat: [] });
@@ -282,6 +316,7 @@ async function abrirJogo(id) {
   });
   atualizarJogo();
   const p = palcoJogo;
+  if (g.fora) return p.abrirFora(g);
   try { const c = await codigoDe(g); if (p === palcoJogo) p.rodar(c); }
   catch (_) { if (p === palcoJogo) p.espera('Não deu para carregar este jogo. Atualize a página para tentar de novo.'); }
 }
@@ -292,6 +327,7 @@ function atualizarJogo() {
   const likes = numeros()(jogo.key).likes, k = jogo.key;
   $('j-curtir').textContent = (meu('likes')[k] ? 'Curtido' : 'Curtir') + (likes ? ' (' + likes + ')' : '');
   $('j-curtir').setAttribute('aria-pressed', !!meu('likes')[k]);
+  if (!$('j-placar')) return;
   const todos = Object.entries(partidas).filter(([u]) => u !== eu).map(([, p]) => ({ n: txt(p.nick, 24) || 'Alguém', b: Number(p.best?.[k]) || 0 }));
   todos.push({ n: (apelido || 'Você') + (apelido ? ' (você)' : ''), b: Number(meu('best')[k]) || 0 });
   const l = todos.filter(r => r.b > 0).sort((a, b) => b.b - a.b).slice(0, 10);

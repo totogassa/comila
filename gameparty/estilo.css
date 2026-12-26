@@ -116,7 +116,16 @@ footer{padding:20px max(16px,3vw);background:var(--campo);color:#fff;font-size:1
 
 @media(max-width:860px){.jogo,.oficina{grid-template-columns:minmax(0,1fr)}.palco-lado{order:-1}.lado{height:440px}}
 @media(max-width:640px){#varal{height:76px}.capa-dentro{grid-template-columns:minmax(0,1fr)}.convite{padding-bottom:8px}#fliperama{max-width:300px;margin-bottom:-90px}#busca,#ordem{flex:1 1 140px}nav a{padding:10px 8px}nav{flex-wrap:wrap;margin-left:-8px}#topo{position:relative}#btn-novo{position:absolute;top:8px;right:16px}nav #btn-config{padding:10px 8px}}
-.palco.palco:fullscreen{display:grid;grid-template-rows:minmax(0,1fr) auto auto;border-radius:0;padding:0;background:#1d1a26;color:#fff;box-shadow:none}
-.palco:fullscreen::before,.palco:fullscreen .moldura::after{display:none!important}.palco.palco:fullscreen .moldura{margin:0;padding:0;border-radius:0;min-height:0}.palco.palco:fullscreen iframe{height:100%;aspect-ratio:auto;border-radius:0}.palco:fullscreen .palco-pe{padding:8px}
-@media(pointer:fine){.palco.palco:fullscreen .controle.usa{display:none}}
+.palco .fora{height:min(72vh,760px);aspect-ratio:auto;background:none}.palco iframe.fora{background:#0a4527}
+@media(max-width:640px) and (orientation:portrait){.palco .fora{height:max(72vh,600px)}}
+.jogo.largo{grid-template-columns:minmax(0,1fr)}
+.palco div.fora>a{display:inline-block;padding:12px;color:inherit}
+.palco-pe button.cheio{gap:8px;color:#fff}.palco-pe button.cheio:hover{background:#162fa8}:is([data-video=normal] .palco:not(.cheia)) .palco-pe button.cheio{border-color:var(--azul)}.palco-pe svg{width:18px}
+.tem-cheia{overflow:hidden}
+.palco.palco.cheia{position:fixed;inset:0;z-index:8;display:grid;grid-template-rows:minmax(0,1fr) auto auto;border-radius:0;padding:0;background:#1d1a26;color:#fff;box-shadow:none}
+.palco.cheia::before,.palco.cheia .moldura::after{display:none!important}.palco.palco.cheia .moldura{margin:0;padding:0;border-radius:0;min-height:0;background:none}.palco.palco.cheia :is(iframe,.fora,.espera){height:100%;aspect-ratio:auto;border-radius:0}
+.palco.palco.cheia .palco-pe{padding:6px 8px;justify-content:flex-end}
+.palco.palco.cheia .controle.usa{background:none;border:0;margin:0;padding:10px 20px}
+@media(pointer:fine){.palco.palco.cheia .controle.usa{display:none}}
+@media(pointer:coarse) and (orientation:landscape){.palco.palco.cheia{grid-template-rows:minmax(0,1fr) auto}.palco.palco.cheia .controle.usa{position:absolute;inset:auto 0 60px;pointer-events:none}.palco.cheia .controle button{pointer-events:auto;opacity:.75}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
