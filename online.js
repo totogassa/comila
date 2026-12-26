@@ -10,7 +10,7 @@
   const okId = s => typeof s === 'string' && /^[cj][a-z0-9]{12}$/.test(s), isObj = o => !!o && typeof o === 'object' && !Array.isArray(o);
   const rnd = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), b => (b % 36).toString(36)).join('');
   let lib = null;
-  const load = () => lib ||= new Promise(ok => { const s = document.createElement('script'); s.src = 'trystero.min.js'; s.onload = () => ok(window.Trystero); s.onerror = () => { lib = null; ok(null); }; // sem ela, ainda dá para jogar pelo servidor do meio
+  const load = () => lib ||= new Promise(ok => { const s = document.createElement('script'); s.src = window.COMILA_TRYSTERO || 'trystero.min.js'; s.onload = () => ok(window.Trystero); s.onerror = () => { lib = null; ok(null); }; // sem ela, ainda dá para jogar pelo servidor do meio
     document.head.append(s); });
 
   // ---- Caminho reserva: o mínimo de MQTT 3.1.1 (conectar, assinar, publicar sem confirmação, sinal de vida)
