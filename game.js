@@ -26,7 +26,7 @@
   if (!me.ms.length) me.ms = [[0, 0], [7, 0], [1, 0]]; while (me.ms.length < 3) me.ms.push(newQ());
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(me)); } catch {} };
 
-  let toastT; const toast = m => { $('toast').textContent = m; $('toast').hidden = false; clearTimeout(toastT); toastT = setTimeout(() => $('toast').hidden = true, 2600); };
+  let toastT; const toast = (m, ms = 2600) => { $('toast').textContent = m; $('toast').hidden = false; clearTimeout(toastT); toastT = setTimeout(() => $('toast').hidden = true, ms); };
 
   function quest(k, n = 1) { // soma progresso; missão completa vira baú e dá lugar a outra
     let hit = false, won = ''; me.ms.forEach((q, i) => { const m = S.MISSIONS[q[0]]; if (m.k !== k || !(n > 0)) return; hit = true; q[1] += n; if (q[1] >= m.n) { won = S.CHESTS[m.b].n; addBox(m.b); me.ms[i] = newQ(q[0]); } });
@@ -53,7 +53,7 @@
 
   // ---- Sessão
   let G = S.newGame(), net = null, myId = '', code = '', solo = false, hosting = false, stale = 0, lastS = null, lone = 0, pubT = 0, seenEv = 0, paid = '', topE = 0, gone = {}, aseq = 0, lcd = 0, joinedAt = 0;
-  let room = null, busy = false;
+  let room = null, busy = false, guest = false, aloneT = 0; // guest: entrou digitando um código; aloneT: há quanto tempo está sem ninguém na sala
   const names = new Map();
   const nameOf = id => /^b\d+$/.test(id) ? S.BOTS[+id.slice(1) % 10] : names.get(id) || 'Macaco';
   const clean = s => String(s ?? '').replace(/[\u0000-\u001f\u200b-\u200f\u202a-\u202e]/g, '').trim().slice(0, 12);
@@ -69,10 +69,10 @@
     $('codel').textContent = solo ? 'Treino com bots' : 'Código da sala'; $('code').textContent = solo ? 'Só você' : c; $('copy').hidden = solo;
     shop(); show('lobby');
   }
-  async function online(c) {
+  async function online(c, typed = false) {
     if (!room || busy) return; busy = true; $('net').textContent = 'Entrando na sala…';
-    try { const r = await room.join('sala-' + c.toLowerCase()); enter(r, c, false); $('net').textContent = 'Modo online pronto.'; }
-    catch (e) { $('net').textContent = e && e.code === 'not_permitted' ? 'Você não tem permissão para entrar em salas aqui. Dá para treinar com bots.' : 'Não deu para entrar na sala. Tente de novo em alguns segundos.'; }
+    try { const r = await room.join('sala-' + c.toLowerCase()); enter(r, c, false); guest = typed; aloneT = 0; $('net').textContent = 'Modo online pronto.'; }
+    catch (e) { if (e && ['not_permitted', 'not_granted', 'revoked', 'capability_disabled', 'capability_removed'].includes(e.code)) offline(); else $('net').textContent = 'Não deu para entrar na sala. Tente de novo em alguns segundos.'; }
     busy = false;
   }
   function leave() { shutBox(); if (net) { const n = net; if (!solo) n.presence({ s: null, bg: 1 }).catch(() => {}); n.leave().catch(() => {}); } net = null; code = ''; show('home'); }
@@ -456,6 +456,8 @@ set('score', !m ? '' : g ? `Você ganhou ${num(m.$)} moedas` : `Você comeu ${nu
     const all = [...ps.map(p => ({ n: (p.sameTab ? 'Você' : clean(p.presence.n)) + (p.presence.lv ? ` · ${clamp(num(p.presence.lv) | 0, 1, 999)}` : ''), c: clamp(num(p.presence.c) | 0, 0, 7), w: clamp(num(p.presence.w) | 0, 0, S.WEAPONS.length - 1), k: clamp(num(p.presence.k) | 0, 0, S.SKM.length - 1), me: p.sameTab, fest: p.sameTab && tab === 'f' ? see : null })), ...Array.from({ length: Math.max(0, bots) }, (_, i) => ({ n: S.BOTS[i], c: ((ps.length + i) * 3 + 1) % 8, w: 0, k: S.botSkin(i).k, b: 1 }))];
     const wide = st.clientWidth > 700 || st.clientWidth > st.clientHeight; const mk = [G.mq, G.bt, G.du, hosting].join(); if (mapK !== mk) { mapK = mk; shop(); } if (see != null && time > seeT) { see = null; shop(); } const fest = tab === 'f' ? see : null; V.show({ mode: 'lobby', boss: me.j, fest, crew: fest != null ? all.filter(p => p.me) : all.slice(0, S.MAXP), cx: wide ? .28 : .5, cy: wide ? fest != null ? .43 : .52 : .3, span: wide ? .54 : .95 }, dt, time);
     set('nb', String(G.nb)); $('bm').disabled = !hosting || G.nb <= 0; $('bp').disabled = !hosting || G.nb >= 9;
+    // Um código sem ninguém abre uma sala vazia: avisa quem digitou, em vez de deixar a pessoa esperando.
+    if (guest && !solo) { const was = aloneT; aloneT = ps.length > 1 ? 0 : aloneT + dt; if (was <= 5 && aloneT > 5) toast(`Não há mais ninguém na sala ${code}. Confira o código e se seu amigo está com o jogo aberto.`, 8000); set('codel', aloneT > 5 ? 'Só você nesta sala' : 'Código da sala'); }
     const ready = hosting || lastS; $('start').disabled = !ready; set('start', !ready ? 'Preparando sala…' : 'Começar partida');
   }
   $('bm').onclick = () => { if (hosting) G.nb = Math.max(0, G.nb - 1); }; $('bp').onclick = () => { if (hosting) G.nb = Math.min(9, G.nb + 1); };
@@ -492,8 +494,8 @@ set('score', !m ? '' : g ? `Você ganhou ${num(m.$)} moedas` : `Você comeu ${nu
   for (const b of document.querySelectorAll('.back')) b.onclick = home0; addEventListener('keydown', e => { if (e.code === 'Escape' && $('opts').hidden && $('menu').hidden && !$('home').hidden) home0(); });
   $('solo').onclick = () => enter(localNet(), 'treino', true);
   $('create').onclick = () => online(Array.from({ length: 4 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ'[Math.floor(Math.random() * 24)]).join(''));
-  $('joinf').onsubmit = e => { e.preventDefault(); const c = $('room').value.toUpperCase().replace(/[^A-Z0-9]/g, ''); if (c.length < 3) return toast('Digite o código que seu amigo passou'); online(c); };
-  const offline = () => { room = null; $('create').disabled = $('join').disabled = true; $('net').textContent = 'Modo online indisponível nesta visita. Para jogar com amigos, entre na sua conta Claude e peça para o dono do jogo convidar você. O treino funciona normalmente.'; };
+  $('joinf').onsubmit = e => { e.preventDefault(); const c = $('room').value.toUpperCase().replace(/[^A-Z0-9]/g, ''); if (c.length < 3) return toast('Digite o código que seu amigo passou'); online(c, true); };
+  const offline = () => { room = null; $('create').disabled = $('join').disabled = true; $('net').textContent = 'Online bloqueado: entre na sua conta Claude e peça ao dono do jogo um convite pelo seu e-mail. O treino funciona.'; };
   let back = null;
   (async () => { try { room = await window.claude?.use?.('room'); } catch {} if (!room) return offline(); $('create').disabled = $('join').disabled = false; $('net').textContent = 'Modo online pronto.'; room.onConnection(() => {}, offline); if (back && !net) online(back); })();
   const hot = window.claude?.hot; hot?.snapshot?.(() => ({ code: solo ? '' : code })); hot?.ready?.(d => { const c = String(d?.code || ''); if (/^[A-Z0-9]{3,6}$/.test(c)) { back = c; if (room && !net) online(c); } });
