@@ -137,12 +137,40 @@ function avisoDb(m) { $('aviso-db').textContent = m; $('aviso-db').hidden = !m; 
 
 // ---------- palco: iframe isolado onde o jogo roda ----------
 const SETAS = { cima: 'M10 3 18 16H2Z', esquerda: 'M3 10 16 2V18Z', direita: 'M17 10 4 2V18Z', baixo: 'M10 17 2 4H18Z' };
+// Ponte do Comila: ele roda em um iframe que pode não enxergar window.claude, então quem entra na sala é esta página (ver ponte.js).
+function criarPonte(falar) {
+  const salas = new Map(); let net = null, n = 0, vivo = true;
+  const mandar = m => { if (vivo) falar({ ponte: 1, ...m }); };
+  const erroDe = e => ({ code: txt(e?.code, 40) || 'upstream_error', message: txt(e?.message, 200) });
+  const gente = c => c.peers().map(q => ({ peer: q.peer, by: null, isMe: q.isMe, sameTab: q.sameTab, kind: q.kind, guest: q.guest, presence: q.presence }));
+  const relogio = setInterval(() => { for (const [sala, s] of salas) { const l = s.canal.peers(); if (l !== s.visto) { s.visto = l; mandar({ t: 'gente', sala, gente: gente(s.canal) }); } } }, 30);
+  return {
+    async receber(m) {
+      const s = salas.get(m.sala);
+      if (m.t === 'estado') return s?.canal.presence(m.p).catch(() => {});
+      if (m.t === 'sair') { salas.delete(m.sala); return s?.canal.leave().catch(() => {}); }
+      try {
+        if (m.t === 'abrir') {
+          net ??= await window.claude.use('room').catch(() => null);
+          net?.onConnection?.(() => {}, e => mandar({ t: 'caiu', erro: erroDe(e) }));
+          return mandar({ t: 'resposta', id: m.id, tem: !!net });
+        }
+        if (m.t === 'entrar') {
+          const canal = await net.join(String(m.nome)); if (!vivo) return canal.leave().catch(() => {});
+          const sala = ++n; salas.set(sala, { canal, visto: null });
+          mandar({ t: 'resposta', id: m.id, sala, gente: gente(canal) });
+        }
+      } catch (e) { mandar({ t: 'resposta', id: m.id, erro: erroDe(e) }); }
+    },
+    fim() { vivo = false; clearInterval(relogio); for (const s of salas.values()) s.canal.leave().catch(() => {}); salas.clear(); }
+  };
+}
 function criarPalco(alvo, ouvintes = {}) {
   alvo.innerHTML = `<div class="palco"><div class="moldura"></div><div class="placar-sala" hidden></div>
     <div class="controle"><div class="joy" role="img" aria-label="Joystick"><i></i></div><div class="cruz">${['', 'cima', '', 'esquerda', '', 'direita', '', 'baixo', ''].map(n => n ? `<button type="button" data-t="${n}" aria-label="${n}"><svg viewBox="0 0 20 20"><path d="${SETAS[n]}"/></svg></button>` : '<i></i>').join('')}</div><button type="button" class="acao" data-t="acao">Ação</button></div>
     <div class="palco-pe"><button type="button" data-r aria-label="Recomeçar"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 6A7.5 7.5 0 1 0 17.5 11M17 2v5h-5" fill="none" stroke="currentColor" stroke-width="2.5"/></svg><span>Recomeçar</span></button><button type="button" class="cheio" data-c><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 8V3h5M12 3h5v5M17 12v5h-5M8 17H3v-5" fill="none" stroke="currentColor" stroke-width="2.5"/></svg><span>Tela cheia</span></button></div></div>`;
   const palco = alvo.firstElementChild, moldura = palco.querySelector('.moldura'), controle = palco.querySelector('.controle');
-  let quadro = null, codigo = '', pedidoFoto = null, recomecar = null, fora = null;
+  let quadro = null, codigo = '', pedidoFoto = null, recomecar = null, fora = null, ponte = null;
   const enviar = m => quadro?.contentWindow?.postMessage(m, '*');
   controle.querySelectorAll('[data-t]').forEach(b => {
     const m = ativo => e => { e.preventDefault(); b.classList.toggle('on', ativo); enviar({ gp: 'tecla', nome: b.dataset.t, ativo }); };
@@ -165,6 +193,7 @@ function criarPalco(alvo, ouvintes = {}) {
   joy.onpointerup = joy.onpointercancel = joy.onlostpointercapture = e => { if (joy.dataset.dedo === String(e.pointerId)) { delete joy.dataset.dedo; guiar(null); } };
   joy.oncontextmenu = e => e.preventDefault();
   const aoReceber = e => {
+    if (fora && e.source === fora.contentWindow && e.data?.ponte === 1) return ponte?.receber(e.data);
     if (fora && e.source === fora.contentWindow && e.data?.comila === 1) return ouvintes.fora?.(e.data, m => fora?.contentWindow?.postMessage(m, '*'));
     if (!quadro || e.source !== quadro.contentWindow || e.data?.gp !== 1) return;
     const m = e.data;
@@ -179,7 +208,7 @@ function criarPalco(alvo, ouvintes = {}) {
   };
   addEventListener('message', aoReceber);
   const p = {
-    enviar,
+    enviar, enviarFora: m => fora?.contentWindow?.postMessage(m, '*'),
     // Em sala: some o Recomeçar, que é decisão de quem comanda, e aparece o placar na tela cheia.
     sala(html) { palco.classList.toggle('em-sala', html !== null); const e = palco.querySelector('.placar-sala'); e.hidden = !html; trocar(e, html || ''); },
     rodar(c) {
@@ -194,15 +223,15 @@ function criarPalco(alvo, ouvintes = {}) {
     },
     // Jogo com página própria (o Comila): no site abre do repositório; no claude.ai, da cópia que vai junto (ver README).
     abrirFora(g) {
-      recomecar = () => p.abrirFora(g); quadro = null;
+      recomecar = () => p.abrirFora(g); quadro = null; ponte?.fim(); ouvintes.reabriu?.();
       const caixa = document.createElement('iframe');
       caixa.className = 'fora'; caixa.title = g.title; caixa.allow = 'fullscreen; autoplay; clipboard-write';
       caixa.onload = () => { caixa.focus(); ouvintes.comecou?.(); };
-      caixa.src = noClaude ? g.fora.copia : g.fora.site; moldura.replaceChildren(caixa); fora = caixa;
+      caixa.src = noClaude ? g.fora.copia : g.fora.site; ponte = noClaude ? criarPonte(m => caixa.contentWindow?.postMessage(m, '*')) : null; fora = caixa; moldura.replaceChildren(caixa);
     },
     espera(html) { quadro = null; recomecar = null; codigo = ''; moldura.innerHTML = `<div class="espera">${html}</div>`; },
     foto: () => new Promise(r => { if (!quadro) return r(null); pedidoFoto = r; enviar({ gp: 'foto' }); setTimeout(() => { if (pedidoFoto === r) { pedidoFoto = null; r(null); } }, 1500); }),
-    fim() { removeEventListener('message', aoReceber); document.removeEventListener('fullscreenchange', aoMudar); removeEventListener('keydown', aoEsc); if (palco.classList.contains('cheia')) porCheia(false); alvo.replaceChildren(); }
+    fim() { ponte?.fim(); removeEventListener('message', aoReceber); document.removeEventListener('fullscreenchange', aoMudar); removeEventListener('keydown', aoEsc); if (palco.classList.contains('cheia')) porCheia(false); alvo.replaceChildren(); }
   };
   palco.querySelector('[data-r]').onclick = () => recomecar?.();
   const cheia = palco.querySelector('[data-c]');
@@ -449,7 +478,7 @@ async function abrirJogo(id) {
     return;
   }
   jogo = g;
-  $('v-jogo').innerHTML = `<div class="jogo"><div class="jogo-info"><div id="j-palco"></div>${g.fora ? '' : '<section id="j-sala" aria-label="Sala online"></section>'}<h1>${esc(g.title)}</h1>
+  $('v-jogo').innerHTML = `<div class="jogo"><div class="jogo-info"><div id="j-palco"></div><section id="j-sala" aria-label="Sala online"></section><h1>${esc(g.title)}</h1>
     <p class="miudo">por <span id="j-autor"></span>${g.from ? '. ' + esc(g.from) : ''}</p>${g.desc ? `<p>${esc(g.desc)}</p>` : ''}${g.controls ? `<p><b>Como jogar:</b> ${esc(g.controls)}</p>` : ''}
     <div class="linha">${eu && g.uid === eu ? '<button id="j-editar" class="cheio">Editar jogo</button>' : ''}<button id="j-curtir" class="cheio"></button>${g.fora ? '' : '<button id="j-remix">Fazer minha versão</button>'}<button id="j-link">Convidar alguém</button>${g.fora && noClaude ? `<a class="botao" href="${esc(g.fora.claude)}" target="_blank" rel="noopener">Abrir na página do ${esc(g.title)}</a>` : ''}${dono && g.uid !== 'casa' && g.uid !== eu ? '<button id="j-tirar">Tirar da festa</button>' : ''}</div></div>
     ${g.fora ? '' : '<aside class="jogo-lado"><h2>Recordes</h2><div id="j-placar"></div></aside>'}</div>`;
@@ -460,8 +489,12 @@ async function abrirJogo(id) {
     pronto() { salaPronta(); }, quero() { salaQuero(); }, estado(m) { salaEstado(m); },
     fim(p) { salaFim(p); if (p > 0 && p > (Number(meu('best')[g.key]) || 0)) { recado('Novo recorde seu: ' + p); gravarPartida({ best: { [g.key]: p } }).then(atualizarJogo); atualizarJogo(); } },
     erro() { salaFim(0); recado('Este jogo teve um problema. O autor precisa consertar.'); },
+    reabriu() { comila = { pronto: null, sala: '' }; desenharSala(); },
     // O Comila avisa quando está pronto e em que sala entrou.
     fora(m, falar) {
+      if (typeof m.pronto === 'boolean') comila.pronto = m.pronto;
+      if (typeof m.sala === 'string') comila.sala = /^[A-Z0-9]{3,6}$/.test(m.sala) ? m.sala : '';
+      desenharSala();
       if (typeof m.sala === 'string') marcarOnde(/^[A-Z0-9]{3,6}$/.test(m.sala) ? m.sala : '');
       if (m.pronto === true && salaPedida) { falar({ comilaSala: salaPedida }); salaPedida = ''; }
       if (m.pronto === false && salaPedida) { salaPedida = ''; recado('O modo online do Comila não abriu nesta conta. Só dá para treinar com bots.'); }
@@ -522,6 +555,7 @@ function atualizarJogo() {
 // No claude.ai a ligação é da própria página; no site, a mesma do Comila (../online.js).
 const CORES_SALA = ['#e8402a', '#1f3fd6', '#1f8a42', '#e06a00', '#7b3fc4', '#d9407f', '#0b8a86', '#7a4526'], LOTACAO = 8;
 let sala = null, redeSite = null;
+let comila = { pronto: null, sala: '' }; // o que o Comila contou: se o modo online abriu e em que sala está
 const limiteDeTempo = (p, ms) => Promise.race([p, new Promise((_, x) => setTimeout(() => x(new Error('demorou')), ms))]);
 function rede() {
   if (noClaude) return window.claude.use('room');
@@ -623,6 +657,8 @@ function salaEstado(m) { if (sala?.pronta && sala.eu.e !== 'espera' && m.dados &
 function salaFim(p) { if (sala?.pronta && sala.eu.e === 'jogando') publicarNaSala({ e: 'fim', ...(p ? { p } : {}) }); }
 function desenharSala() {
   const e = $('j-sala'); if (!e) return;
+  if (jogo?.fora && comila.sala) return trocar(e, `<div class="titulo-lista"><h2>Sala <span class="codigo">${comila.sala}</span></h2><button data-s="convidar">Convidar</button><button data-s="sair">Sair da sala</button></div><p class="miudo">Passe o código para seus amigos. Eles abrem o Comila aqui no Gameparty e digitam o código.</p>`);
+  if (jogo?.fora && comila.pronto !== true) return trocar(e, `<h2>Jogar com amigos</h2><p>${comila.pronto === false ? 'O modo online não abriu. Toque em Recomeçar para tentar de novo. O treino com bots funciona.' : 'Conectando ao modo online'}</p>`);
   if (!sala) return trocar(e, `<h2>Jogar com amigos</h2><form id="s-entrar" class="linha"><button type="button" class="cheio" data-s="criar">Criar sala</button><input id="s-codigo" maxlength="4" autocomplete="off" autocapitalize="characters" placeholder="Código" aria-label="Código da sala"><button>Entrar na sala</button></form>`);
   if (!sala.canal || sala.eu.num === 99) return trocar(e, `<h2>Sala ${sala.codigo}</h2><p>Entrando na sala</p>`);
   trocar(e, `<div class="titulo-lista"><h2>Sala <span class="codigo">${sala.codigo}</span></h2><button data-s="convidar">Convidar</button><button data-s="sair">Sair da sala</button></div><ol class="placar" id="s-gente"></ol><button class="cheio" data-s="comecar" id="s-comecar"></button><p class="miudo" id="s-nota"></p>`);
@@ -634,6 +670,12 @@ function desenharSala() {
 }
 $('v-jogo').addEventListener('click', e => {
   const a = e.target.closest('[data-s]')?.dataset.s; if (!a) return;
+  if (jogo?.fora) {
+    if (a === 'criar') palcoJogo.enviarFora({ comilaCriar: 1 });
+    if (a === 'sair') palcoJogo.enviarFora({ comilaSair: 1 });
+    if (a === 'convidar') copiar(noClaude ? `Entre na minha sala do ${jogo.title} no Gameparty. Código: ${comila.sala}` : location.href.split('#')[0] + `#jogo-${jogo.id}.${comila.sala}`, noClaude ? 'Convite copiado.' : 'Link da sala copiado.');
+    return;
+  }
   if (a === 'criar') abrirSala(novoCodigo(), true);
   if (a === 'sair') sairDaSala(true);
   if (a === 'comecar' && sala?.pronta && mandoNaSala()) comecarPartida();
@@ -643,6 +685,7 @@ $('v-jogo').addEventListener('submit', e => {
   if (e.target.id !== 's-entrar') return;
   e.preventDefault(); const c = $('s-codigo').value.trim().toUpperCase();
   if (!/^[A-Z]{4}$/.test(c)) { $('s-codigo').focus(); return recado('O código da sala tem 4 letras.'); }
+  if (jogo?.fora) return palcoJogo.enviarFora({ comilaSala: c });
   abrirSala(c, false);
 });
 

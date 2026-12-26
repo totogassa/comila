@@ -53,7 +53,8 @@
 
   // ---- Sessão
   let G = S.newGame(), net = null, myId = '', code = '', solo = false, hosting = false, stale = 0, lastS = null, lone = 0, pubT = 0, seenEv = 0, paid = '', topE = 0, gone = {}, aseq = 0, lcd = 0, joinedAt = 0;
-  const site = !window.claude && window.ComilaNet; // fora do Claude, a sala vem de online.js
+  const ponte = parent !== window && window.COMILA_PONTE; // dentro do Gameparty no Claude, a sala vem da página de fora
+  const site = !ponte && !window.claude && window.ComilaNet; // fora do Claude, a sala vem de online.js
   let room = null, busy = false, guest = false, aloneT = 0; // guest: entrou digitando um código; aloneT: há quanto tempo está sem ninguém na sala
   const names = new Map();
   const nameOf = id => /^b\d+$/.test(id) ? S.BOTS[+id.slice(1) % 10] : names.get(id) || 'Macaco';
@@ -510,8 +511,10 @@ set('score', !m ? '' : g ? `Você ganhou ${num(m.$)} moedas` : `Você comeu ${nu
     if (c.length < 3) return toast('Digite o código que seu amigo passou'); online(c, true); };
   const offline = () => { room = null; $('create').disabled = $('join').disabled = true; $('net').textContent = site ? 'O modo online não carregou. Confira a internet e abra o jogo de novo. O treino funciona.' : 'Online bloqueado: entre na sua conta Claude e peça ao dono do jogo um convite pelo seu e-mail. O treino funciona.'; contar({ pronto: false }); };
   let back = null;
-  (async () => { try { if (site) { await site.ready(); room = site; } else room = await window.claude?.use?.('room'); } catch {} if (!room) return offline(); $('create').disabled = $('join').disabled = false; $('net').textContent = 'Modo online pronto.'; room.onConnection(() => {}, offline); if (back && !net) online(back); contar({ pronto: true }); })();
-  addEventListener('message', e => { const c = e.data?.comilaSala; if (parent === window || e.source !== parent || !room || typeof c !== 'string' || !/^[A-Z0-9]{3,6}$/.test(c) || net && c === code) return; if (net) leave(); pane('amigos'); $('room').value = c; online(c, true); });
+  (async () => { try { if (site) { await site.ready(); room = site; } else room = ponte ? await ponte() : await window.claude?.use?.('room'); } catch {} if (!room) return offline(); $('create').disabled = $('join').disabled = false; $('net').textContent = 'Modo online pronto.'; room.onConnection(() => {}, offline); if (back && !net) online(back); contar({ pronto: true }); })();
+  addEventListener('message', e => { const c = e.data?.comilaSala; if (parent === window || e.source !== parent || !room) return;
+    if (e.data?.comilaCriar === 1) { if (!net) $('create').click(); return; } if (e.data?.comilaSair === 1) { if (net) leave(); return; }
+    if (typeof c !== 'string' || !/^[A-Z0-9]{3,6}$/.test(c) || net && c === code) return; if (net) leave(); pane('amigos'); $('room').value = c; online(c, true); });
   const hot = window.claude?.hot; hot?.snapshot?.(() => ({ code: solo ? '' : code })); hot?.ready?.(d => { const c = String(d?.code || ''); if (/^[A-Z0-9]{3,6}$/.test(c)) { back = c; if (room && !net) online(c); } });
   document.addEventListener('visibilitychange', () => { if (net) { send({ bg: document.hidden ? 1 : 0 }); if (document.hidden && !solo) step(0); } });
 

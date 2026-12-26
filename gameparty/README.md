@@ -6,6 +6,7 @@ Plataforma para criar jogos 2D, com o Claude ou programando, e jogar os dos outr
 - `motor.js`: motor que roda junto com cada jogo em um iframe isolado, e a lista de comandos
 - `jogos.js`, `capas/`: modelo inicial e os jogos da casa. O Comila entra como jogo com página própria (campo `fora`)
 - `copiar-comila.sh`: monta a cópia do Comila que vai junto na página do claude.ai; repita quando o Comila mudar
+- `ponte.js`: vai junto nessa cópia e liga o Comila à sala online aberta pela página
 - `codemirror/`: editor de código (CodeMirror 5.65.16, licença MIT)
 
 - `config.js`, `nuvem.js`, `firestore.rules`: banco de dados do site público (Firebase)
