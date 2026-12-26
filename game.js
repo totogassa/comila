@@ -63,12 +63,14 @@
   const send = p => { if (net) net.presence(p).catch(() => {}); };
   const profile = () => ({ n: me.name || 'Macaco', c: me.c, w: me.w, k: me.k, j: me.j, fs: me.fs, lv: levelOf(me.xp).n, t: joinedAt });
 
+  // Dentro de outra página (o Gameparty): conta em que sala está e aceita entrar na sala de um amigo.
+  const contar = m => { if (parent !== window) parent.postMessage({ comila: 1, ...m }, '*'); };
   function enter(n, c, isSolo) {
     net = n; code = c; solo = isSolo; G = S.newGame(); G.bt = me.et; G.du = me.du; G.mq = me.mq; calls.clear(); if (solo) G.nb = 4;
     hosting = false; stale = lone = topE = seenEv = 0; lastS = null; paid = ''; gone = {}; myId = ''; joinedAt = Date.now(); names.clear();
     send({ ...profile(), a: [0, 0], go: 0, bg: document.hidden ? 1 : 0 });
     $('codel').textContent = solo ? 'Treino com bots' : 'Código da sala'; $('code').textContent = solo ? 'Só você' : c; $('copy').hidden = solo;
-    shop(); show('lobby');
+    shop(); show('lobby'); contar({ sala: solo ? '' : c });
   }
   async function online(c, typed = false) {
     if (!room || busy) return; busy = true; $('net').textContent = 'Entrando na sala…';
@@ -81,7 +83,7 @@
     catch (e) { if (e && !site && ['not_permitted', 'not_granted', 'revoked', 'capability_disabled', 'capability_removed'].includes(e.code)) offline(); else $('net').textContent = 'Não deu para entrar na sala. Tente de novo em alguns segundos.'; }
     busy = false;
   }
-  function leave() { shutBox(); if (net) { const n = net; if (!solo) n.presence({ s: null, bg: 1 }).catch(() => {}); n.leave().catch(() => {}); } net = null; code = ''; show('home'); }
+  function leave() { shutBox(); if (net) { const n = net; if (!solo) n.presence({ s: null, bg: 1 }).catch(() => {}); n.leave().catch(() => {}); } net = null; code = ''; show('home'); contar({ sala: '' }); }
   function show(v) { for (const x of ['home', 'lobby', 'game']) $(x).hidden = x !== v; keys.clear(); stick = turnBy = null; firing = false; $('stick').hidden = true; if (v !== 'game' && document.pointerLockElement) document.exitPointerLock(); layout(); }
 
   // ---- Entradas
@@ -506,9 +508,10 @@ set('score', !m ? '' : g ? `Você ganhou ${num(m.$)} moedas` : `Você comeu ${nu
   $('create').onclick = () => online(Array.from({ length: 4 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ'[Math.floor(Math.random() * 24)]).join(''));
   $('joinf').onsubmit = e => { e.preventDefault(); const v = $('room').value, c = (/[?&]sala=(\w+)/i.exec(v)?.[1] || v).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6); $('room').value = c; // aceita também o link colado
     if (c.length < 3) return toast('Digite o código que seu amigo passou'); online(c, true); };
-  const offline = () => { room = null; $('create').disabled = $('join').disabled = true; $('net').textContent = site ? 'O modo online não carregou. Confira a internet e abra o jogo de novo. O treino funciona.' : 'Online bloqueado: entre na sua conta Claude e peça ao dono do jogo um convite pelo seu e-mail. O treino funciona.'; };
+  const offline = () => { room = null; $('create').disabled = $('join').disabled = true; $('net').textContent = site ? 'O modo online não carregou. Confira a internet e abra o jogo de novo. O treino funciona.' : 'Online bloqueado: entre na sua conta Claude e peça ao dono do jogo um convite pelo seu e-mail. O treino funciona.'; contar({ pronto: false }); };
   let back = null;
-  (async () => { try { if (site) { await site.ready(); room = site; } else room = await window.claude?.use?.('room'); } catch {} if (!room) return offline(); $('create').disabled = $('join').disabled = false; $('net').textContent = 'Modo online pronto.'; room.onConnection(() => {}, offline); if (back && !net) online(back); })();
+  (async () => { try { if (site) { await site.ready(); room = site; } else room = await window.claude?.use?.('room'); } catch {} if (!room) return offline(); $('create').disabled = $('join').disabled = false; $('net').textContent = 'Modo online pronto.'; room.onConnection(() => {}, offline); if (back && !net) online(back); contar({ pronto: true }); })();
+  addEventListener('message', e => { const c = e.data?.comilaSala; if (parent === window || e.source !== parent || !room || typeof c !== 'string' || !/^[A-Z0-9]{3,6}$/.test(c) || net && c === code) return; if (net) leave(); pane('amigos'); $('room').value = c; online(c, true); });
   const hot = window.claude?.hot; hot?.snapshot?.(() => ({ code: solo ? '' : code })); hot?.ready?.(d => { const c = String(d?.code || ''); if (/^[A-Z0-9]{3,6}$/.test(c)) { back = c; if (room && !net) online(c); } });
   document.addEventListener('visibilitychange', () => { if (net) { send({ bg: document.hidden ? 1 : 0 }); if (document.hidden && !solo) step(0); } });
 

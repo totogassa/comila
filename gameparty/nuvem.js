@@ -77,12 +77,12 @@ async function abrirNuvem({ projeto, chave, emulador }) {
     async get() { return { docs: [...await listar(nome)].map(([id, d]) => foto(id, d)) }; },
     onSnapshot(f, erro) {
       const o = ouvintes[nome] ??= { docs: null, avisar: [] }; o.avisar.push(f);
-      const buscar = () => listar(nome).then(m => { o.docs = m; avisar(nome); });
+      const buscar = o.buscar = () => listar(nome).then(m => { o.docs = m; avisar(nome); });
       buscar().catch(e => erro?.(e));
       // De cinco em cinco minutos: mantém a festa em dia sem gastar a cota grátis de leituras.
       setInterval(() => { if (!document.hidden) buscar().catch(() => {}); }, 300000);
     }
   });
   await ficha().catch(() => {}); // sem conta ainda dá para ver e jogar
-  return { db: { doc, collection }, eu: sessao?.uid || null };
+  return { db: { doc, collection, renovar: nome => ouvintes[nome]?.buscar?.() }, eu: sessao?.uid || null };
 }
