@@ -28,6 +28,9 @@ function atualizar(dt) {
     moeda.y = aleatorio(60, ALTURA - 40);
   }
 
+  // Em uma sala online, os outros veem onde você está.
+  compartilhar({ x: jogador.x, y: jogador.y });
+
   tempo -= dt;
   if (tempo <= 0) fimDeJogo(true, 'Acabou o tempo!');
 }
@@ -36,7 +39,12 @@ function desenhar() {
   limpar('#bfe6d8');
   circulo(moeda.x + 10, moeda.y + 10, 12, '#ffb300');
   circulo(moeda.x + 10, moeda.y + 10, 8, '#ffd23f');
-  retangulo(jogador.x, jogador.y, jogador.l, jogador.a, '#e8402a', 8);
+  for (const o of jogadores()) {
+    if (!o.jogando || o.dados.x === undefined) continue;
+    retangulo(o.dados.x, o.dados.y, 36, 36, o.cor, 8);
+    texto(o.nome, o.dados.x + 18, o.dados.y - 10, 14, '#1d1a26', 'centro');
+  }
+  retangulo(jogador.x, jogador.y, jogador.l, jogador.a, minhaCor(), 8);
   circulo(jogador.x + 11, jogador.y + 14, 4, '#fff');
   circulo(jogador.x + 25, jogador.y + 14, 4, '#fff');
   texto('Moedas: ' + pontos(), 16, 24, 20, '#1d1a26');
@@ -99,6 +107,16 @@ function atualizar(dt) {
   }
   cactos = cactos.filter(c => c.x > -40);
   estrelas = estrelas.filter(e => e.x > -40 && !e.pega);
+  compartilhar({ y: j.y });
+}
+
+function balao(x, y, cor, luz) {
+  linha(x + 17, y + 36, x + 8 + Math.sin(tempo * 12) * 5, y + 58, '#ffffff', 2);
+  circulo(x + 17, y + 18, 19, luz ? '#c22c1b' : cor);
+  circulo(x + 18, y + 16, 17, cor);
+  circulo(x + 24, y + 9, 4, luz || 'rgba(255,255,255,.6)');
+  circulo(x + 17, y + 18, 3, '#1d1a26');
+  circulo(x + 28, y + 18, 3, '#1d1a26');
 }
 
 function estrela(x, y, r, cor) {
@@ -134,22 +152,32 @@ function desenhar() {
     estrela(e.x + 13, e.y + 13 + Math.sin(tempo * 5 + e.x / 60) * 4, 15, '#fff2a8');
   }
 
-  linha(j.x + 17, j.y + 36, j.x + 8 + Math.sin(tempo * 12) * 5, j.y + 58, '#ffffff', 2);
-  circulo(j.x + 17, j.y + 18, 19, '#c22c1b');
-  circulo(j.x + 18, j.y + 16, 17, '#f0503a');
-  circulo(j.x + 24, j.y + 9, 4, '#ffb3a4');
-  circulo(j.x + 17, j.y + 18, 3, '#1d1a26');
-  circulo(j.x + 28, j.y + 18, 3, '#1d1a26');
+  // Os outros da sala correm um pouco atrás de você, na mesma pista.
+  let atras = 0;
+  for (const o of jogadores()) {
+    if (!o.jogando || o.dados.y === undefined) continue;
+    const x = j.x - 24 - (atras++ % 3) * 20;
+    ctx.globalAlpha = 0.6;
+    balao(x, o.dados.y, o.cor);
+    ctx.globalAlpha = 1;
+    texto(o.nome, x + 17, o.dados.y - 14, 13, '#7a2a2c', 'centro');
+  }
+  if (naSala()) balao(j.x, j.y, minhaCor());
+  else balao(j.x, j.y, '#f0503a', '#ffb3a4');
   texto(pontos(), 20, 32, 32, '#7a2a2c');
 }
 ` },
-{ id: 'cobrinha', title: 'Cobrinha do brigadeiro', desc: 'Coma os brigadeiros, cresça e não morda o próprio rabo.', controls: 'Setas ou WASD. No celular, use os botões ou toque no lado para onde quer ir.', code: `// tela larga
-const T = 32, LINS = 12, TOPO = 16;
-let COLS, cobra, dir, fila, doce, relogio;
+{ id: 'cobrinha', title: 'Cobrinha do brigadeiro', desc: 'Coma os brigadeiros, cresça e não morda o próprio rabo.', controls: 'Setas ou WASD. No celular, use os botões ou toque no lado para onde quer ir. Em sala, não encoste nas outras cobrinhas.', code: `// tela larga
+const T = 32, LINS = 12, TOPO = 16, SAIDAS = [6, 3, 9, 1, 11, 5, 8, 0];
+let COLS, cobra, dir, fila, doce, relogio, doces, comidos;
 
 function iniciar() {
   COLS = Math.floor(LARGURA / T);
-  cobra = [{ x: 6, y: 6 }, { x: 5, y: 6 }, { x: 4, y: 6 }];
+  const y = SAIDAS[meuNumero() % 8];
+  cobra = [{ x: 6, y }, { x: 5, y }, { x: 4, y }];
+  // Na sala todos disputam os mesmos brigadeiros, nesta ordem.
+  doces = []; comidos = 0;
+  if (naSala()) for (let i = 0; i < 300; i++) doces.push({ x: inteiro(i ? 0 : 10, COLS - 1), y: inteiro(0, LINS - 1) });
   dir = { x: 1, y: 0 };
   fila = [];
   relogio = 0;
@@ -157,8 +185,17 @@ function iniciar() {
 }
 
 function novoDoce() {
+  if (naSala()) { doce = doces[comidos % 300]; return; }
   do { doce = { x: inteiro(0, COLS - 1), y: inteiro(0, LINS - 1) }; }
   while (cobra.some(p => p.x === doce.x && p.y === doce.y));
+}
+
+// O corpo viaja como um texto curto: duas letras por pedaço.
+const escrever = c => c.map(p => String.fromCharCode(48 + p.x, 48 + p.y)).join('');
+function ler(t) {
+  const c = [];
+  for (let i = 0; i + 1 < String(t || '').length; i += 2) c.push({ x: t.charCodeAt(i) - 48, y: t.charCodeAt(i + 1) - 48 });
+  return c;
 }
 
 function virar(x, y) {
@@ -176,6 +213,10 @@ function atualizar(dt) {
     if (dir.x) virar(0, dy > 0 ? 1 : -1); else virar(dx > 0 ? 1 : -1, 0);
   }
 
+  const outras = jogadores().filter(o => o.jogando);
+  for (const o of outras) if (o.dados.comidos > comidos) { comidos = o.dados.comidos; novoDoce(); }
+  compartilhar({ corpo: escrever(cobra), comidos });
+
   relogio += dt;
   const passo = Math.max(0.07, 0.15 - cobra.length * 0.002);
   if (relogio < passo) return;
@@ -185,7 +226,8 @@ function atualizar(dt) {
   const c = { x: cobra[0].x + dir.x, y: cobra[0].y + dir.y };
   const comeu = c.x === doce.x && c.y === doce.y;
   const corpo = comeu ? cobra : cobra.slice(0, -1);
-  if (c.x < 0 || c.y < 0 || c.x >= COLS || c.y >= LINS || corpo.some(p => p.x === c.x && p.y === c.y)) {
+  if (c.x < 0 || c.y < 0 || c.x >= COLS || c.y >= LINS || corpo.some(p => p.x === c.x && p.y === c.y)
+    || outras.some(o => ler(o.dados.corpo).some(p => p.x === c.x && p.y === c.y))) {
     tremer(10);
     return fimDeJogo(false, 'Ai, que mordida!');
   }
@@ -193,7 +235,7 @@ function atualizar(dt) {
   if (comeu) {
     pontuar(1); som('moeda');
     faiscas((c.x + 0.5) * T, TOPO + (c.y + 0.5) * T, '#7a4526', 14);
-    novoDoce();
+    comidos++; novoDoce();
   } else cobra.pop();
 }
 
@@ -207,29 +249,40 @@ function desenhar() {
   circulo(dx, dy - 1, 12, '#5a2f18');
   for (const p of [[-5, -5], [3, -7], [6, 0], [-1, 1], [-7, 1]]) retangulo(dx + p[0], dy + p[1], 4, 2, '#c98a55');
 
-  for (let i = cobra.length - 1; i >= 0; i--) {
-    const x = (cobra[i].x + 0.5) * T, y = TOPO + (cobra[i].y + 0.5) * T;
-    const n = cobra[i - 1];
-    if (n) linha(x, y, (n.x + 0.5) * T, TOPO + (n.y + 0.5) * T, '#1f7a52', 24);
-    else circulo(x, y, 16, '#1f7a52');
-    if (i % 2) circulo(x, y, 6, '#8fd694');
+  for (const o of jogadores()) {
+    const c = ler(o.dados.corpo);
+    if (!o.jogando || c.length < 2) continue;
+    desenharCobra(c, { x: c[0].x - c[1].x, y: c[0].y - c[1].y }, o.cor, 'rgba(255,255,255,.5)');
+    texto(o.nome, (c[0].x + 0.5) * T, TOPO + c[0].y * T - 8, 13, '#7a2440', 'centro');
   }
-  const h = cobra[0], hx = (h.x + 0.5) * T, hy = TOPO + (h.y + 0.5) * T;
+  desenharCobra(cobra, dir, naSala() ? minhaCor() : '#1f7a52', naSala() ? 'rgba(255,255,255,.5)' : '#8fd694');
+  texto(pontos(), LARGURA - 16, 30, 30, '#b8385f', 'direita');
+}
+
+function desenharCobra(corpo, dir, cor, clara) {
+  for (let i = corpo.length - 1; i >= 0; i--) {
+    const x = (corpo[i].x + 0.5) * T, y = TOPO + (corpo[i].y + 0.5) * T;
+    const n = corpo[i - 1];
+    if (n) linha(x, y, (n.x + 0.5) * T, TOPO + (n.y + 0.5) * T, cor, 24);
+    else circulo(x, y, 16, cor);
+    if (i % 2) circulo(x, y, 6, clara);
+  }
+  const h = corpo[0], hx = (h.x + 0.5) * T, hy = TOPO + (h.y + 0.5) * T;
   for (const s of [-1, 1]) {
     const ox = hx + dir.x * 5 + dir.y * 7 * s, oy = hy + dir.y * 5 + dir.x * 7 * s;
     circulo(ox, oy, 5, '#ffffff');
     circulo(ox + dir.x * 2, oy + dir.y * 2, 2.5, '#1d1a26');
   }
-  texto(pontos(), LARGURA - 16, 30, 30, '#b8385f', 'direita');
 }
 ` },
-{ id: 'baloes', title: 'Estoura balão', desc: 'Trinta segundos para estourar tudo. Cuidado com os balões de tinta.', controls: 'Clique ou toque nos balões. Os azuis com gota tiram pontos.', code: `// tela larga
+{ id: 'baloes', title: 'Estoura balão', desc: 'Trinta segundos para estourar tudo. Cuidado com os balões de tinta.', controls: 'Clique ou toque nos balões. Os azuis com gota tiram pontos. Em sala, o balão é de quem estourar primeiro.', code: `// tela larga
 const CORES = ['#e8402a', '#ffb300', '#2fa84f', '#ff6f9f', '#ff8a1f'];
-let baloes, prox, tempo, combo, avisos;
+let baloes, prox, tempo, combo, avisos, conta, pegos;
 
 function iniciar() {
   baloes = []; avisos = [];
   prox = 0; tempo = 30; combo = 0;
+  conta = 0; pegos = [];
 }
 
 function atualizar(dt) {
@@ -240,7 +293,7 @@ function atualizar(dt) {
   if (prox <= 0) {
     const tinta = Math.random() < 0.2;
     baloes.push({
-      x: aleatorio(40, LARGURA - 40), y: ALTURA + 50, r: aleatorio(20, 34),
+      id: conta++, x: aleatorio(40, LARGURA - 40), y: ALTURA + 50, r: aleatorio(20, 34),
       v: aleatorio(80, 130) + (30 - tempo) * 4, fase: aleatorio(0, 6),
       cor: tinta ? '#1f3fd6' : sortear(CORES), tinta: tinta
     });
@@ -252,11 +305,19 @@ function atualizar(dt) {
     b.x += Math.sin(tempo * 3 + b.fase) * 30 * dt;
   }
 
+  // Na sala, o balão é de quem estourar primeiro.
+  for (const o of jogadores()) for (const id of o.dados.pegos || []) {
+    const b = baloes.find(b => b.id === id && !b.fora);
+    if (b) { b.fora = true; faiscas(b.x, b.y, o.cor, 14); avisos.push({ x: b.x, y: b.y, t: 0.8, s: o.nome }); }
+  }
+  baloes = baloes.filter(b => !b.fora);
+
   if (toque.apertou) {
     const b = baloes.slice().reverse().find(b => distancia(b, toque) < b.r + 10);
     if (!b) combo = 0;
     else {
       b.fora = true;
+      pegos.push(b.id); compartilhar({ pegos: pegos.slice(-40) });
       faiscas(b.x, b.y, b.cor, 22);
       som('estouro');
       if (b.tinta) {
@@ -309,8 +370,8 @@ function desenhar() {
   if (combo >= 5) texto('Sequência de ' + combo, LARGURA / 2, 30, 20, '#0f4a63', 'centro');
 }
 ` },
-{ id: 'doces', title: 'Chuva de doces', desc: 'A piñata abriu! Pegue os doces com a cesta e fuja das pimentas.', controls: 'Setas, mouse ou dedo para mover a cesta.', code: `// tela larga
-let cesta, coisas, prox, vidas, tempo, alvo, ultimoX;
+{ id: 'doces', title: 'Chuva de doces', desc: 'A piñata abriu! Pegue os doces com a cesta e fuja das pimentas.', controls: 'Setas, mouse ou dedo para mover a cesta. Em sala, todos disputam os mesmos doces.', code: `// tela larga
+let cesta, coisas, prox, vidas, tempo, alvo, ultimoX, conta, pegos;
 const BALA = ['.V....V.', 'VVRRRRVV', '.VRBRRV.', '.VRRRRV.', 'VVRRRRVV', '.V....V.'];
 const PIRULITO = ['.AAAA.', 'ALLLLA', 'ALAALA', 'ALLALA', '.AAAA.', '..BB..', '..BB..', '..BB..'];
 const PIMENTA = ['...GG...', '..GVV...', '..VVVV..', '..VBVV..', '...VVV..', '...VVV..', '....VV..', '.....V..'];
@@ -319,6 +380,7 @@ function iniciar() {
   cesta = { x: LARGURA / 2 - 50, y: 338, l: 100, a: 44 };
   coisas = []; prox = 0.5; vidas = 3; tempo = 0;
   alvo = null; ultimoX = toque.x;
+  conta = 0; pegos = [];
 }
 
 function atualizar(dt) {
@@ -333,19 +395,33 @@ function atualizar(dt) {
   prox -= dt;
   if (prox <= 0) {
     const tipo = Math.random() < 0.25 + Math.min(0.2, tempo / 200) ? 'pimenta' : sortear(['bala', 'pirulito']);
-    coisas.push({ x: aleatorio(20, LARGURA - 60), y: -40, l: 32, a: 32, v: aleatorio(130, 190) + tempo * 3, tipo: tipo });
+    coisas.push({ id: conta++, x: aleatorio(20, LARGURA - 60), y: -40, l: 32, a: 32, v: aleatorio(130, 190) + tempo * 3, tipo: tipo });
     prox = Math.max(0.28, 0.8 - tempo * 0.01);
   }
+
+  // Na sala, o doce é de quem pegar primeiro.
+  for (const o of jogadores()) for (const id of o.dados.pegos || []) {
+    const c = coisas.find(c => c.id === id);
+    if (c) { c.fora = true; faiscas(c.x + 16, cesta.y, o.cor, 6); }
+  }
+  coisas = coisas.filter(c => !c.fora);
 
   for (const c of coisas) {
     c.y += c.v * dt;
     if (c.y + c.a > cesta.y + 6 && c.y < cesta.y + 20 && c.x + 26 > cesta.x && c.x + 6 < cesta.x + cesta.l) {
-      c.fora = true;
+      c.fora = true; pegos.push(c.id);
       if (c.tipo === 'pimenta') { perder(); faiscas(c.x + 16, cesta.y, '#e8402a', 24); }
       else { pontuar(c.tipo === 'bala' ? 1 : 3); som('moeda'); faiscas(c.x + 16, cesta.y, '#ffd23f', 10); }
     }
   }
   coisas = coisas.filter(c => !c.fora && c.y < ALTURA + 40);
+  compartilhar({ x: cesta.x, pegos: pegos.slice(-40) });
+}
+
+function desenharCesta(x, y, borda) {
+  poligono([[x, y], [x + 100, y], [x + 84, y + 48], [x + 16, y + 48]], '#b8743a');
+  for (let i = 0; i < 5; i++) linha(x + 16 + i * 17, y + 14, x + 22 + i * 14, y + 42, '#8a5226', 4);
+  retangulo(x - 6, y - 4, 112, 14, borda, 7);
 }
 
 function perder() {
@@ -372,9 +448,14 @@ function desenhar() {
     if (c.tipo === 'pimenta') pixel(PIMENTA, c.x, c.y, 4.5);
   }
   retangulo(0, 384, LARGURA, 20, '#0d4f4c');
-  poligono([[cesta.x, cesta.y], [cesta.x + 100, cesta.y], [cesta.x + 84, cesta.y + 48], [cesta.x + 16, cesta.y + 48]], '#b8743a');
-  for (let i = 0; i < 5; i++) linha(cesta.x + 16 + i * 17, cesta.y + 14, cesta.x + 22 + i * 14, cesta.y + 42, '#8a5226', 4);
-  retangulo(cesta.x - 6, cesta.y - 4, 112, 14, '#d99a5b', 7);
+  for (const o of jogadores()) {
+    if (!o.jogando || o.dados.x === undefined) continue;
+    ctx.globalAlpha = 0.55;
+    desenharCesta(o.dados.x, cesta.y, o.cor);
+    ctx.globalAlpha = 1;
+    texto(o.nome, o.dados.x + 50, cesta.y - 16, 14, '#ffffff', 'centro');
+  }
+  desenharCesta(cesta.x, cesta.y, naSala() ? minhaCor() : '#d99a5b');
   texto(pontos(), 20, 76, 32, '#ffffff');
   for (let i = 0; i < 3; i++) {
     const x = LARGURA - 36 - i * 34, cor = i < vidas ? '#ff6f9f' : '#0d4f4c';
@@ -383,13 +464,13 @@ function desenhar() {
   }
 }
 ` },
-{ id: 'bolo', title: 'Quebra-bolo', desc: 'Derrube o bolo inteiro, camada por camada, com uma cereja.', controls: 'Setas, mouse ou dedo para mover a bandeja. Espaço ou toque solta a cereja.', code: `// tela larga
+{ id: 'bolo', title: 'Quebra-bolo', desc: 'Derrube o bolo inteiro, camada por camada, com uma cereja.', controls: 'Setas, mouse ou dedo para mover a bandeja. Espaço ou toque solta a cereja. Em sala, todos derrubam o mesmo bolo.', code: `// tela larga
 const CAMADAS = ['#fff4e2', '#ff8fb1', '#fff4e2', '#7a4526', '#ffd23f'];
-let base, bola, blocos, vidas, presa, mouseX;
+let base, bola, blocos, vidas, presa, mouseX, quebrados;
 
 function iniciar() {
   base = { x: LARGURA / 2 - 60, y: 364, l: 120, a: 14 };
-  vidas = 3; mouseX = toque.x;
+  vidas = 3; mouseX = toque.x; quebrados = [];
   montar(); prender();
 }
 
@@ -398,7 +479,7 @@ function montar() {
   for (let l = 0; l < 5; l++) {
     const n = 6 + l, larg = 52;
     for (let c = 0; c < n; c++)
-      blocos.push({ x: LARGURA / 2 - n * larg / 2 + c * larg, y: 62 + l * 26, l: larg - 3, a: 23, cor: CAMADAS[l] });
+      blocos.push({ id: l * 20 + c, x: LARGURA / 2 - n * larg / 2 + c * larg, y: 62 + l * 26, l: larg - 3, a: 23, cor: CAMADAS[l] });
   }
 }
 
@@ -412,6 +493,14 @@ function atualizar(dt) {
   if (tecla('direita')) base.x += 520 * dt;
   if (toque.x !== mouseX) { base.x = toque.x - base.l / 2; mouseX = toque.x; }
   base.x = limitar(base.x, 0, LARGURA - base.l);
+
+  // Na sala o bolo é um só: ganha quem derrubar mais pedaços.
+  for (const o of jogadores()) for (const id of o.dados.quebrados || []) {
+    const b = blocos.find(b => b.id === id);
+    if (b) { blocos = blocos.filter(o => o !== b); faiscas(b.x + b.l / 2, b.y + 12, o.cor, 8); }
+  }
+  if (!blocos.length) return fimDeJogo(true, 'Não sobrou nem migalha!');
+  compartilhar({ x: bola.x, y: bola.y, base: base.x, quebrados });
 
   if (presa) {
     bola.x = base.x + base.l / 2; bola.y = base.y - bola.r;
@@ -444,6 +533,7 @@ function passo(dt) {
     if (Math.abs(dx) > Math.abs(dy)) bola.vx = Math.abs(bola.vx) * Math.sign(dx || 1);
     else bola.vy = Math.abs(bola.vy) * Math.sign(dy || 1);
     blocos = blocos.filter(o => o !== b);
+    quebrados.push(b.id); compartilhar({ quebrados });
     pontuar(1); som('moeda'); faiscas(b.x + b.l / 2, b.y + 12, b.cor, 10);
     if (!blocos.length) return fimDeJogo(true, 'Não sobrou nem migalha!');
   }
@@ -467,6 +557,14 @@ function desenhar() {
   for (const b of blocos) {
     retangulo(b.x, b.y, b.l, b.a, b.cor, 5);
     retangulo(b.x, b.y + b.a - 6, b.l, 6, 'rgba(29,26,38,.14)', 3);
+  }
+  for (const o of jogadores()) {
+    if (!o.jogando || o.dados.base === undefined) continue;
+    ctx.globalAlpha = 0.55;
+    retangulo(o.dados.base, base.y, base.l, base.a, o.cor, 7);
+    circulo(o.dados.x, o.dados.y, bola.r, o.cor);
+    ctx.globalAlpha = 1;
+    texto(o.nome, o.dados.base + base.l / 2, base.y + 26, 13, '#ffffff', 'centro');
   }
   retangulo(base.x, base.y, base.l, base.a, '#ffffff', 7);
   retangulo(base.x + 10, base.y + 9, base.l - 20, 5, '#c3cff5', 3);

@@ -138,7 +138,7 @@ function avisoDb(m) { $('aviso-db').textContent = m; $('aviso-db').hidden = !m; 
 // ---------- palco: iframe isolado onde o jogo roda ----------
 const SETAS = { cima: 'M10 3 18 16H2Z', esquerda: 'M3 10 16 2V18Z', direita: 'M17 10 4 2V18Z', baixo: 'M10 17 2 4H18Z' };
 function criarPalco(alvo, ouvintes = {}) {
-  alvo.innerHTML = `<div class="palco"><div class="moldura"></div>
+  alvo.innerHTML = `<div class="palco"><div class="moldura"></div><div class="placar-sala" hidden></div>
     <div class="controle"><div class="joy" role="img" aria-label="Joystick"><i></i></div><div class="cruz">${['', 'cima', '', 'esquerda', '', 'direita', '', 'baixo', ''].map(n => n ? `<button type="button" data-t="${n}" aria-label="${n}"><svg viewBox="0 0 20 20"><path d="${SETAS[n]}"/></svg></button>` : '<i></i>').join('')}</div><button type="button" class="acao" data-t="acao">Ação</button></div>
     <div class="palco-pe"><button type="button" data-r aria-label="Recomeçar"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 6A7.5 7.5 0 1 0 17.5 11M17 2v5h-5" fill="none" stroke="currentColor" stroke-width="2.5"/></svg><span>Recomeçar</span></button><button type="button" class="cheio" data-c><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 8V3h5M12 3h5v5M17 12v5h-5M8 17H3v-5" fill="none" stroke="currentColor" stroke-width="2.5"/></svg><span>Tela cheia</span></button></div></div>`;
   const palco = alvo.firstElementChild, moldura = palco.querySelector('.moldura'), controle = palco.querySelector('.controle');
@@ -174,9 +174,14 @@ function criarPalco(alvo, ouvintes = {}) {
     else if (m.t === 'erro') ouvintes.erro?.(txt(m.msg, 400), Number(m.linha) || 0);
     else if (m.t === 'log') ouvintes.log?.(txt(m.msg, 400));
     else if (m.t === 'comecou') ouvintes.comecou?.();
+    else if (m.t === 'quero') ouvintes.quero?.();
+    else if (m.t === 'estado') ouvintes.estado?.(m);
   };
   addEventListener('message', aoReceber);
   const p = {
+    enviar,
+    // Em sala: some o Recomeçar, que é decisão de quem comanda, e aparece o placar na tela cheia.
+    sala(html) { palco.classList.toggle('em-sala', html !== null); const e = palco.querySelector('.placar-sala'); e.hidden = !html; trocar(e, html || ''); },
     rodar(c) {
       codigo = c; recomecar = () => p.rodar(c); moldura.replaceChildren();
       quadro = document.createElement('iframe');
@@ -444,7 +449,7 @@ async function abrirJogo(id) {
     return;
   }
   jogo = g;
-  $('v-jogo').innerHTML = `<div class="jogo"><div class="jogo-info"><div id="j-palco"></div><h1>${esc(g.title)}</h1>
+  $('v-jogo').innerHTML = `<div class="jogo"><div class="jogo-info"><div id="j-palco"></div>${g.fora ? '' : '<section id="j-sala" aria-label="Sala online"></section>'}<h1>${esc(g.title)}</h1>
     <p class="miudo">por <span id="j-autor"></span>${g.from ? '. ' + esc(g.from) : ''}</p>${g.desc ? `<p>${esc(g.desc)}</p>` : ''}${g.controls ? `<p><b>Como jogar:</b> ${esc(g.controls)}</p>` : ''}
     <div class="linha">${eu && g.uid === eu ? '<button id="j-editar" class="cheio">Editar jogo</button>' : ''}<button id="j-curtir" class="cheio"></button>${g.fora ? '' : '<button id="j-remix">Fazer minha versão</button>'}<button id="j-link">Convidar alguém</button>${g.fora && noClaude ? `<a class="botao" href="${esc(g.fora.claude)}" target="_blank" rel="noopener">Abrir na página do ${esc(g.title)}</a>` : ''}${dono && g.uid !== 'casa' && g.uid !== eu ? '<button id="j-tirar">Tirar da festa</button>' : ''}</div></div>
     ${g.fora ? '' : '<aside class="jogo-lado"><h2>Recordes</h2><div id="j-placar"></div></aside>'}</div>`;
@@ -452,8 +457,9 @@ async function abrirJogo(id) {
   let contou = false;
   palcoJogo = criarPalco($('j-palco'), {
     comecou() { if (!contou) { contou = true; gravarPartida({ plays: { [g.key]: (Number(meu('plays')[g.key]) || 0) + 1 } }); } },
-    fim(p) { if (p > 0 && p > (Number(meu('best')[g.key]) || 0)) { recado('Novo recorde seu: ' + p); gravarPartida({ best: { [g.key]: p } }).then(atualizarJogo); atualizarJogo(); } },
-    erro() { recado('Este jogo teve um problema. O autor precisa consertar.'); },
+    pronto() { salaPronta(); }, quero() { salaQuero(); }, estado(m) { salaEstado(m); },
+    fim(p) { salaFim(p); if (p > 0 && p > (Number(meu('best')[g.key]) || 0)) { recado('Novo recorde seu: ' + p); gravarPartida({ best: { [g.key]: p } }).then(atualizarJogo); atualizarJogo(); } },
+    erro() { salaFim(0); recado('Este jogo teve um problema. O autor precisa consertar.'); },
     // O Comila avisa quando está pronto e em que sala entrou.
     fora(m, falar) {
       if (typeof m.sala === 'string') marcarOnde(/^[A-Z0-9]{3,6}$/.test(m.sala) ? m.sala : '');
@@ -484,7 +490,9 @@ async function abrirJogo(id) {
   atualizarJogo();
   const p = palcoJogo;
   if (g.fora) return p.abrirFora(g);
-  try { const c = await codigoDe(g); if (p === palcoJogo) p.rodar(c); }
+  desenharSala();
+  if (salaPedida) { const c = salaPedida; salaPedida = ''; return abrirSala(c, false); }
+  try { const c = await codigoDe(g); if (p === palcoJogo && !sala) p.rodar(c); }
   catch (_) { if (p === palcoJogo) p.espera('Não deu para carregar este jogo. Atualize a página para tentar de novo.'); }
 }
 function atualizarJogo() {
@@ -507,6 +515,136 @@ function atualizarJogo() {
   trocar($('j-placar'), l.length ? `<ol class="placar">${l.map((r, i) => `<li><span>${i + 1}. ${nomeHtml(r.n, r.u)}</span><b>${r.b}</b></li>`).join('')}</ol>${apelido ? '' : '<button id="j-apelido">Escolher apelido</button>'}` : '<p>Ninguém marcou pontos ainda. O primeiro lugar está livre.</p>');
   if ($('j-apelido')) $('j-apelido').onclick = abrirPerfil;
 }
+
+// ---------- salas online ----------
+// Cada pessoa publica na sala o próprio estado: { gp, nick, num, cor, desde, r: {n, s}, e, p, d }. "num" é o lugar dela (0 a 7);
+// quem tem o menor comanda. "r" é a partida: número e semente dos sorteios. Todos seguem a partida de número maior.
+// No claude.ai a ligação é da própria página; no site, a mesma do Comila (../online.js).
+const CORES_SALA = ['#e8402a', '#1f3fd6', '#1f8a42', '#e06a00', '#7b3fc4', '#d9407f', '#0b8a86', '#7a4526'], LOTACAO = 8;
+let sala = null, redeSite = null;
+const limiteDeTempo = (p, ms) => Promise.race([p, new Promise((_, x) => setTimeout(() => x(new Error('demorou')), ms))]);
+function rede() {
+  if (noClaude) return window.claude.use('room');
+  return redeSite ??= new Promise(ok => {
+    window.COMILA_TRYSTERO = '../trystero.min.js';
+    const s = document.createElement('script'); s.src = '../online.js';
+    s.onload = () => ok(window.ComilaNet || null); s.onerror = () => { redeSite = null; ok(null); };
+    document.head.append(s);
+  });
+}
+const novoCodigo = () => Array.from(crypto.getRandomValues(new Uint8Array(4)), b => 'ABCDEFGHJKLMNPQRSTUVWXYZ'[b % 24]).join('');
+async function abrirSala(codigo, criar) {
+  if (!jogo || jogo.fora || sala) return;
+  const g = jogo, minha = sala = { codigo, g, canal: null, outros: [], eu: { gp: 1, nick: apelido || '', num: 99, cor: '', desde: Date.now(), r: { n: 0, s: 0 }, e: 'espera', p: 0, d: {} } };
+  desenharSala();
+  try {
+    const [code, net] = await Promise.all([codigoDe(g), limiteDeTempo(rede(), 12000)]);
+    if (!net) throw new Error('sem sala');
+    const canal = await limiteDeTempo(net.join(`gp-${g.id}-${codigo.toLowerCase()}`, ...(noClaude ? [] : [criar])).then(c => { if (sala !== minha) c.leave(); return c; }), 12000);
+    if (sala !== minha) return;
+    minha.canal = canal; canal.presence(minha.eu).catch(() => {});
+    canal.onPeers?.(() => {}, () => { if (sala === minha) { sairDaSala(true); recado('A sala caiu. Entre de novo com o mesmo código.'); } });
+    minha.escolher = Date.now() + (criar ? 300 : noClaude ? 1500 : 3000); // tempo de enxergar quem já está
+    palcoJogo.sala(''); palcoJogo.rodar(code);
+    minha.relogio = setInterval(baterSala, 60);
+    marcarOnde(codigo); desenharSala();
+  } catch (_) {
+    if (sala !== minha) return;
+    sairDaSala(true); recado('Não deu para abrir a sala agora. Tente de novo daqui a pouco.');
+  }
+}
+function sairDaSala(recarregar) {
+  if (!sala) return;
+  const { relogio, canal, g } = sala; sala = null;
+  clearInterval(relogio); try { canal?.leave()?.catch?.(() => {}); } catch (_) { /* já caiu */ }
+  marcarOnde('');
+  if (!recarregar || !palcoJogo) return;
+  const p = palcoJogo; p.sala(null); desenharSala();
+  codigoDe(g).then(c => { if (p === palcoJogo && !sala) p.rodar(c); }).catch(() => {});
+}
+function publicarNaSala(mudanca) { Object.assign(sala.eu, mudanca); sala.sujo = true; sala.canal.presence(mudanca).catch(() => {}); }
+// O que vem dos outros é conferido campo a campo.
+function lerPessoa(q) {
+  const o = q.presence, inteiro = v => Number.isSafeInteger(v) && v >= 0 ? v : 0, num = Number.isInteger(o.num) && o.num >= 0 && o.num < 99 ? o.num : 99;
+  const d = o.d && typeof o.d === 'object' && !Array.isArray(o.d) ? o.d : {};
+  return { id: String(q.peer), by: typeof q.by === 'string' ? q.by : null, nick: txt(o.nick, 24).trim() || 'Jogador ' + (num < 99 ? num + 1 : ''), num, cor: CORES_SALA[num % 8], desde: Number(o.desde) || 0, n: inteiro(o.r?.n), s: inteiro(o.r?.s) >>> 0, e: ['jogando', 'fim'].includes(o.e) ? o.e : 'espera', p: Number.isFinite(o.p) ? Math.round(o.p) : 0, d };
+}
+function baterSala() {
+  const s = sala, eu = s.eu, ps = s.canal.peers();
+  if (ps === s.visto && !s.sujo && !(eu.num === 99 && Date.now() > s.escolher)) return;
+  s.visto = ps; s.sujo = false;
+  const aba = ps.find(q => q.sameTab)?.peer || '';
+  s.outros = ps.filter(q => !q.sameTab && q.kind === 'viewer' && q.presence?.gp === 1).map(lerPessoa);
+  // Lugar na sala: o primeiro livre. Se dois pegarem o mesmo, quem chegou depois troca.
+  const bateu = eu.num < 99 && s.outros.some(o => o.num === eu.num && (o.desde < eu.desde || (o.desde === eu.desde && o.id < aba)));
+  if ((eu.num === 99 && Date.now() > s.escolher) || bateu) {
+    const livre = [...Array(LOTACAO).keys()].find(i => !s.outros.some(o => o.num === i));
+    if (livre === undefined) { sairDaSala(true); return recado('Esta sala está cheia. Cabem 8 pessoas.'); }
+    publicarNaSala({ num: livre, cor: CORES_SALA[livre] }); s.sujo = false;
+  }
+  const nova = s.outros.reduce((a, o) => o.n > a.n ? o : a, { n: eu.r.n });
+  if (nova.n > eu.r.n && eu.num < 99) {
+    const correndo = s.outros.some(o => o.n === nova.n && o.e === 'jogando');
+    publicarNaSala({ r: { n: nova.n, s: nova.s }, e: correndo ? 'jogando' : 'espera', p: 0, d: {} }); s.sujo = false;
+    if (correndo) s.partida = true;
+  }
+  mandarSala(); desenharSala();
+}
+const chefeDaSala = () => [{ id: '', num: sala.eu.num, desde: sala.eu.desde }, ...sala.outros].reduce((a, o) => o.num < a.num || (o.num === a.num && o.desde < a.desde) ? o : a);
+const mandoNaSala = () => sala.eu.num < 99 && chefeDaSala().id === '';
+// Quem está nesta partida, com os pontos de agora, do maior para o menor.
+function placarDaSala() {
+  const meuUid = eu;
+  return montarPlacar(sala.eu, sala.outros, meuUid);
+}
+function montarPlacar(eu, outros, meuUid) {
+  return [{ id: '', by: meuUid, nick: apelido || 'Você', num: eu.num, cor: eu.cor || CORES_SALA[0], e: eu.e, p: eu.p, eu: true }, ...outros.map(o => o.n === eu.r.n ? o : { ...o, e: 'espera', p: 0, d: {} })]
+    .sort((a, b) => (b.e !== 'espera') - (a.e !== 'espera') || b.p - a.p || a.num - b.num);
+}
+const alguemJogando = () => placarDaSala().some(o => o.e === 'jogando');
+function mandarSala() {
+  const s = sala; if (!s.pronta) return;
+  const l = placarDaSala(), mando = mandoNaSala(), chefe = chefeDaSala(), nome = chefe.id ? chefe.nick : '', correndo = l.some(o => o.e === 'jogando');
+  let avisos;
+  if (s.eu.num === 99) avisos = ['Entrando'];
+  else if (s.eu.e === 'fim') avisos = correndo ? ['Esperando os outros terminarem'] : [l.length > 1 ? l.filter(o => o.e === 'fim').slice(0, 3).map((o, i) => `${i + 1}º ${o.nick} ${o.p}`).join('   ') : '', mando ? 'Toque para jogar de novo' : `Esperando ${nome} começar outra`];
+  else avisos = mando ? ['Toque para começar', l.length > 1 ? `${l.length} pessoas na sala` : 'Só você na sala por enquanto'] : [`Esperando ${nome} começar`];
+  palcoJogo.enviar({ gp: 'sala', sala: { codigo: s.codigo, numero: s.eu.num % 99, cor: s.eu.cor, avisos }, outros: l.filter(o => !o.eu).map(o => ({ id: o.id, nome: o.nick, cor: o.cor, numero: o.num, pontos: o.p, jogando: o.e === 'jogando', dados: o.d })) });
+  if (s.partida) { s.partida = false; palcoJogo.enviar({ gp: 'partida', semente: s.eu.r.s }); }
+}
+function comecarPartida() {
+  const n = Math.max(sala.eu.r.n, ...sala.outros.map(o => o.n)) + 1;
+  publicarNaSala({ r: { n, s: crypto.getRandomValues(new Uint32Array(1))[0] }, e: 'jogando', p: 0, d: {} });
+  sala.partida = true; baterSala();
+}
+function salaPronta() { if (sala?.canal) { sala.pronta = true; sala.sujo = true; if (sala.eu.e === 'jogando') sala.partida = true; } }
+function salaQuero() { if (sala?.pronta && mandoNaSala() && !alguemJogando()) comecarPartida(); }
+function salaEstado(m) { if (sala?.pronta && sala.eu.e !== 'espera' && m.dados && typeof m.dados === 'object') publicarNaSala({ p: Number.isFinite(m.pontos) ? Math.round(m.pontos) : 0, d: m.dados }); }
+function salaFim(p) { if (sala?.pronta && sala.eu.e === 'jogando') publicarNaSala({ e: 'fim', ...(p ? { p } : {}) }); }
+function desenharSala() {
+  const e = $('j-sala'); if (!e) return;
+  if (!sala) return trocar(e, `<h2>Jogar com amigos</h2><form id="s-entrar" class="linha"><button type="button" class="cheio" data-s="criar">Criar sala</button><input id="s-codigo" maxlength="4" autocomplete="off" autocapitalize="characters" placeholder="Código" aria-label="Código da sala"><button>Entrar na sala</button></form>`);
+  if (!sala.canal || sala.eu.num === 99) return trocar(e, `<h2>Sala ${sala.codigo}</h2><p>Entrando na sala</p>`);
+  trocar(e, `<div class="titulo-lista"><h2>Sala <span class="codigo">${sala.codigo}</span></h2><button data-s="convidar">Convidar</button><button data-s="sair">Sair da sala</button></div><ol class="placar" id="s-gente"></ol><button class="cheio" data-s="comecar" id="s-comecar"></button><p class="miudo" id="s-nota"></p>`);
+  const l = placarDaSala(), mando = mandoNaSala(), correndo = l.some(o => o.e === 'jogando'), chefe = chefeDaSala().id;
+  trocar($('s-gente'), l.map(o => `<li><span><i class="ponto" style="background:${o.cor}"></i>${nomeHtml(o.nick, o.by)}${o.eu ? ' (você)' : ''}${o.id === chefe ? ' <span class="miudo">comanda a sala</span>' : ''}</span><b>${o.e === 'espera' ? 'Esperando' : (o.e === 'fim' ? 'Fim: ' : '') + o.p}</b></li>`).join(''));
+  $('s-comecar').hidden = !mando; $('s-comecar').textContent = sala.eu.r.n ? (correndo ? 'Recomeçar para todos' : 'Jogar de novo') : 'Começar para todos';
+  $('s-nota').textContent = l.length === 1 ? 'Só você por enquanto. Passe o código para seus amigos.' : mando ? '' : 'Quem comanda a sala começa a partida.';
+  palcoJogo.sala(sala.eu.e === 'espera' ? '' : l.filter(o => o.e !== 'espera').slice(0, 4).map(o => `<span><i class="ponto" style="background:${o.cor}"></i>${esc(o.nick)} ${o.p}</span>`).join(''));
+}
+$('v-jogo').addEventListener('click', e => {
+  const a = e.target.closest('[data-s]')?.dataset.s; if (!a) return;
+  if (a === 'criar') abrirSala(novoCodigo(), true);
+  if (a === 'sair') sairDaSala(true);
+  if (a === 'comecar' && sala?.pronta && mandoNaSala()) comecarPartida();
+  if (a === 'convidar' && sala) copiar(noClaude ? `Entre na minha sala de ${sala.g.title} no Gameparty. Código: ${sala.codigo}` : location.href.split('#')[0] + `#jogo-${sala.g.id}.${sala.codigo}`, noClaude ? 'Convite copiado.' : 'Link da sala copiado.');
+});
+$('v-jogo').addEventListener('submit', e => {
+  if (e.target.id !== 's-entrar') return;
+  e.preventDefault(); const c = $('s-codigo').value.trim().toUpperCase();
+  if (!/^[A-Z]{4}$/.test(c)) { $('s-codigo').focus(); return recado('O código da sala tem 4 letras.'); }
+  abrirSala(c, false);
+});
 
 // ---------- amigos ----------
 // Em play/<pessoa>, "amigos" guarda true para quem ela aceitou ou chamou, e false para quem recusou ou tirou.
@@ -572,7 +710,7 @@ function desenharAmigos() {
   trocar($('a-lista'), amigos.map(u => {
     const o = ondeEstao[u], g = o?.jogo && jogos.find(g => g.id === o.jogo);
     const estado = !o ? 'Desconectado' : g ? (o.sala ? `Em uma sala do ${esc(g.title)}` : `Jogando ${esc(g.title)}`) : 'Conectado';
-    return linha(u, `<i class="ponto${o ? ' on' : ''}"></i>${estado}`, (g ? (o.sala && g.fora ? b('entrar', u, 'Entrar na sala', true) : b('abrir', u, 'Abrir o jogo')) : '') + b('tirar', u, 'Desfazer amizade'));
+    return linha(u, `<i class="ponto${o ? ' on' : ''}"></i>${estado}`, (g ? (o.sala ? b('entrar', u, 'Entrar na sala', true) : b('abrir', u, 'Abrir o jogo')) : '') + b('tirar', u, 'Desfazer amizade'));
   }).join('') || '<p>Você ainda não tem amigos aqui. Busque um apelido abaixo.</p>');
   const q = $('a-busca').value.trim().toLowerCase(), outros = Object.keys(partidas).filter(u => u !== eu && nickDe(u) && ['', 'enviado'].includes(amizade(u)) && (nickDe(u) + ' ' + tagDe(u)).toLowerCase().includes(q)).sort((x, y) => nickDe(x).localeCompare(nickDe(y)));
   const vezes = {}; outros.forEach(u => { const n = nickDe(u); vezes[n] = (vezes[n] || 0) + 1; });
@@ -682,6 +820,7 @@ REGRAS TÉCNICAS
 - Não há internet, imagens externas, bibliotecas, DOM, localStorage nem alert. Desenhe tudo com as funções do motor, pixel() ou ctx. Não use emojis nos desenhos.
 - Não chame requestAnimationFrame nem setInterval. Não declare variáveis globais chamadas top, name, parent, window ou document. Nunca faça laços que possam não terminar.
 - Multiplique movimentos por dt. O jogo precisa funcionar com teclado E com toque (toque.x, toque.apertou); no celular há um joystick para as direções e um botão 'acao'.
+- Todo jogo também roda em sala online, com vários jogadores. Quando fizer sentido, mostre os outros: chame compartilhar({ x, y }) em atualizar() e desenhe jogadores() em desenhar(), com o.cor e o.nome. O jogo continua completo para uma pessoa só. Os dados dos outros podem faltar ou chegar atrasados: confira antes de usar. Se a pessoa pedir um jogo de vários jogadores, faça a disputa ou a ajuda entre eles com esses comandos.
 - Em jogos novos, comece o código com // tela larga, calcule tudo a partir de LARGURA dentro das funções e desenhe o cenário até LARGURA.
 
 QUALIDADE
@@ -835,18 +974,20 @@ $('e-publicar').onclick = async () => {
 // ---------- navegação ----------
 let vista = '';
 function rotear() {
-  const h = location.hash.slice(1), id = h.startsWith('jogo-') ? h.slice(5) : null;
+  const h = location.hash.slice(1), [, id = null, codigoSala = ''] = h.match(/^jogo-([^.]+)(?:\.([A-Z]{4}))?$/) || [];
   const antes = vista;
   vista = id ? 'jogo' : h === 'estudio' ? 'estudio' : h === 'meus-jogos' ? 'meus' : h === 'amigos' ? 'amigos' : 'inicio';
   if ($('dlg').open) fechar();
   if (antes === 'estudio' && vista !== 'estudio' && atual) { salvarJa(); palcoE?.fim(); palcoE = null; montarEstudio.feito = null; if (pedindo) pedindo.abort(); }
+  sairDaSala(false);
   if (palcoJogo) { palcoJogo.fim(); palcoJogo = null; } jogo = null;
   for (const v of ['inicio', 'meus', 'amigos', 'jogo', 'estudio']) $('v-' + v).hidden = v !== vista;
   document.querySelectorAll('[data-nav]').forEach(a => { if (a.dataset.nav === (vista === 'meus' ? 'meus-jogos' : vista)) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
-  if (vista !== 'jogo') salaPedida = '';
+  if (vista !== 'jogo') salaPedida = ''; else if (codigoSala) salaPedida = codigoSala;
+  marcarOnde('');
   if (vista === 'jogo') abrirJogo(id);
   if (vista === 'estudio') montarEstudio();
-  atualizarListas(); buscarOnde(); marcarOnde('');
+  atualizarListas(); buscarOnde();
   scrollTo(0, 0);
 }
 addEventListener('hashchange', rotear);

@@ -25,6 +25,16 @@ Em **Meus jogos**, **Editar jogo** abre o estúdio; o que muda ali só vai para 
 **Nome e capa** vale na hora, também no jogo publicado, sem mexer no código. O autor também tem o botão
 **Editar jogo** na página do próprio jogo.
 
+## Salas online
+
+Todo jogo feito para o motor pode ser jogado em sala, com até 8 pessoas e um código de 4 letras. A página
+(`app.js`, "salas online") cuida de quem está na sala, de quem comanda e dos pontos; o motor começa a partida
+para todos com a mesma semente de sorteios, a mesma largura (800) e o mesmo passo de tempo. Vence quem fizer
+mais pontos. Para os jogadores se verem na tela, o jogo usa `compartilhar()` e `jogadores()` (aba Comandos).
+
+No claude.ai a ligação é a da própria página (capacidade `room`). No site é a mesma do Comila, `../online.js`,
+que não depende do Firebase.
+
 ## Ligar a publicação aberta
 
 1. Em https://console.firebase.google.com crie um projeto (o plano grátis, Spark, serve).

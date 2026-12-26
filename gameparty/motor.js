@@ -5,10 +5,17 @@ function MOTOR(codigo) {
   // da tela em volta da área do jogo; o fundo se estende até lá, para não haver faixas pretas.
   const H = 400, larga = /^\s*\/\/ *tela larga/mi.test(codigo);
   let W = 640, sx = 0, sy = 0, fundo = '#1d1a26';
+  // Sala online: a página conta quem está nela. Todos usam a mesma largura, os mesmos sorteios e o mesmo
+  // passo de tempo, então os obstáculos saem iguais para todo mundo.
+  const acaso = Math.random, PASSO = 1 / 60;
+  let sala = null, sorteio = acaso, sobra = 0, contagem = 0, meusDados = {}, ultimoEnvio = 0, enviado = '';
+  const gente = new Map();
+  const semente = s => () => { s = s + 0x6D2B79F5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  const comSorteio = f => { if (!sala) return f(); Math.random = sorteio; try { f(); } finally { Math.random = acaso; } };
   const tela = document.getElementById('tela'), x = tela.getContext('2d');
   function medir(podeMudar) {
     const r = Math.max(0.2, innerWidth / innerHeight || 1.6);
-    if (podeMudar) window.LARGURA = W = larga ? Math.round(Math.max(640, Math.min(1100, H * r))) : 640;
+    if (podeMudar) window.LARGURA = W = larga ? sala ? 800 : Math.round(Math.max(640, Math.min(1100, H * r))) : 640;
     const vl = Math.max(W, H * r), va = Math.max(H, W / r);
     sx = vl - W < 4 ? 0 : (vl - W) / 2; sy = va - H < 4 ? 0 : (va - H) / 2;
     const l = Math.round((W + sx * 2) * 2), a = Math.round((H + sy * 2) * 2);
@@ -66,7 +73,25 @@ function MOTOR(codigo) {
     const m = e.data;
     if (m.gp === 'tecla') { if (!m.ativo) presas.delete(m.nome); else if (!comecar()) apertar(m.nome); }
     if (m.gp === 'foto') foto();
+    if (m.gp === 'sala') entrar(m);
+    if (m.gp === 'partida' && sala && estado !== 'erro') { sorteio = semente(m.semente); iniciarTudo(); sobra = 0; contagem = 3; estado = 'contagem'; }
   });
+
+  function entrar(m) {
+    const nova = !sala; sala = m.sala;
+    if (nova && estado === 'pronto') iniciarTudo();
+    const vivos = new Set();
+    for (const o of m.outros) {
+      vivos.add(o.id);
+      const g = gente.get(o.id) || { dados: {} }, antes = g.dados, d = o.dados || {};
+      // x e y deslizam até o valor novo, para o movimento dos outros não andar aos trancos.
+      g.alvo = { x: d.x, y: d.y };
+      for (const k of ['x', 'y']) if (Number.isFinite(d[k]) && Number.isFinite(antes[k]) && Math.abs(d[k] - antes[k]) < 250) d[k] = antes[k];
+      Object.assign(g, { nome: o.nome, cor: o.cor, numero: o.numero, pontos: o.pontos, jogando: o.jogando, dados: d });
+      gente.set(o.id, g);
+    }
+    for (const id of gente.keys()) if (!vivos.has(id)) gente.delete(id);
+  }
 
   // ---------- funções que o jogo usa ----------
   const PALETA = { P: '#1d1a26', B: '#ffffff', V: '#e8402a', R: '#ff8fb1', L: '#ff8a1f', A: '#ffd23f', G: '#2fa84f', C: '#7ad3f0', Z: '#1f3fd6', M: '#7a4526', N: '#f3c79b', K: '#8b8794', X: '#7b3fc4' };
@@ -123,11 +148,14 @@ function MOTOR(codigo) {
     tremer(n) { tremor = Math.max(tremor, n || 8); },
     faiscas(a, b, cor, n) {
       for (let i = 0; i < Math.min(n || 12, 80); i++) {
-        const g = Math.random() * 7, v = 40 + Math.random() * 180;
+        const g = acaso() * 7, v = 40 + acaso() * 180;
         faiscas.push({ x: a, y: b, vx: Math.cos(g) * v, vy: Math.sin(g) * v - 60, t: 0.6, cor: cor || '#ffd23f' });
       }
       if (faiscas.length > 600) faiscas = faiscas.slice(-600);
     },
+    naSala: () => !!sala, jogadores: () => [...gente.values()],
+    meuNumero: () => sala ? sala.numero : 0, minhaCor: () => sala ? sala.cor : '#e8402a',
+    compartilhar(d) { if (d && typeof d === 'object') Object.assign(meusDados, d); },
     fimDeJogo(ganhou, mensagem) {
       if (estado !== 'jogando') return;
       estado = 'fim'; tempoFim = performance.now(); fim = { ganhou: !!ganhou, mensagem };
@@ -152,26 +180,28 @@ function MOTOR(codigo) {
     const antigo = console[k];
     console[k] = (...a) => { antigo(...a); avisar({ t: 'log', msg: a.map(v => { try { return typeof v === 'string' ? v : JSON.stringify(v); } catch (_) { return String(v); } }).join(' ').slice(0, 400) }); };
   }
-  function iniciarTudo() { medir(true); placar = 0; fim = null; faiscas = []; tremor = 0; novas.clear(); presas.clear(); chamar('iniciar'); }
+  function iniciarTudo() { medir(true); placar = 0; fim = null; faiscas = []; tremor = 0; meusDados = {}; novas.clear(); presas.clear(); toque.apertou = false; comSorteio(() => chamar('iniciar')); }
   // Devolve true quando a tecla/toque serviu para começar (e não deve chegar ao jogo).
   function comecar() {
     if (estado === 'jogando') return false;
     if (estado === 'erro' || (estado === 'fim' && performance.now() - tempoFim < 700)) return true;
+    // Na sala, quem começa é a página, para todos juntos.
+    if (sala) { if (estado !== 'contagem') avisar({ t: 'quero' }); return true; }
     iniciarTudo(); estado = 'jogando'; ultimo = performance.now();
     avisar({ t: 'comecou' }); return true;
   }
   function desenharJogo() {
     base(); x.globalAlpha = 1;
     if (sx || sy) { x.fillStyle = fundo; encher(-sx, -sy, W + sx * 2, H + sy * 2); }
-    if (tremor > 0.5) x.translate((Math.random() - 0.5) * tremor, (Math.random() - 0.5) * tremor);
+    if (tremor > 0.5) x.translate((acaso() - 0.5) * tremor, (acaso() - 0.5) * tremor);
     chamar('desenhar');
     for (const f of faiscas) { x.globalAlpha = Math.max(0, f.t / 0.6); x.fillStyle = f.cor; x.fillRect(f.x - 3, f.y - 3, 6, 6); }
     base(); x.globalAlpha = 1;
   }
-  function cartaz(titulo, sub) {
+  function cartaz(titulo, ...linhas) {
     x.fillStyle = 'rgba(29,26,38,.62)'; x.fillRect(0, 0, W, H);
     API.texto(titulo, W / 2, H / 2 - 18, 38, '#fff', 'centro');
-    API.texto(sub, W / 2, H / 2 + 26, 18, '#ffd9d0', 'centro');
+    linhas.filter(Boolean).forEach((l, i) => API.texto(l, W / 2, H / 2 + 28 + i * 30, 20, '#ffd9d0', 'centro'));
   }
   function foto() {
     let dados = null;
@@ -185,14 +215,25 @@ function MOTOR(codigo) {
   function quadro(agora) {
     if (estado === 'erro') return;
     requestAnimationFrame(quadro);
-    const dt = Math.min(0.033, Math.max(0, (agora - ultimo) / 1000)); ultimo = agora;
-    if (estado === 'jogando') chamar('atualizar', dt);
-    novas.clear(); toque.apertou = false; tremor *= 0.88;
+    const passou = (agora - ultimo) / 1000, dt = Math.min(0.033, Math.max(0, passou)); ultimo = agora;
+    const soltar = () => { novas.clear(); toque.apertou = false; };
+    if (sala && estado === 'jogando') {
+      // Passos iguais em qualquer tela; um toque fica guardado até o próximo passo.
+      for (sobra = Math.min(0.25, sobra + Math.max(0, passou)); sobra >= PASSO && estado === 'jogando'; sobra -= PASSO) { comSorteio(() => chamar('atualizar', PASSO)); soltar(); }
+    } else { if (estado === 'jogando') chamar('atualizar', dt); soltar(); }
+    if (estado === 'contagem' && (contagem -= Math.max(0, passou)) <= 0) { estado = 'jogando'; soltar(); avisar({ t: 'comecou' }); }
+    for (const g of gente.values()) for (const k of ['x', 'y']) if (Number.isFinite(g.alvo[k]) && Number.isFinite(g.dados[k])) g.dados[k] += (g.alvo[k] - g.dados[k]) * Math.min(1, dt * 16);
+    if (sala && (estado === 'jogando' || estado === 'fim') && agora - ultimoEnvio > 50) {
+      const d = JSON.stringify(meusDados), novo = placar + d;
+      if (novo !== enviado) { enviado = novo; ultimoEnvio = agora; if (d.length <= 2000) avisar({ t: 'estado', pontos: placar, dados: JSON.parse(d) }); else console.warn('compartilhar() passou do limite de 2000 letras'); }
+    }
+    tremor *= 0.88;
     for (const f of faiscas) { f.t -= dt; f.x += f.vx * dt; f.y += f.vy * dt; f.vy += 400 * dt; }
     faiscas = faiscas.filter(f => f.t > 0);
     desenharJogo();
-    if (estado === 'pronto') cartaz('Pronto?', 'Toque aqui ou aperte uma tecla');
-    if (estado === 'fim') cartaz(fim.mensagem || (fim.ganhou ? 'Você ganhou!' : 'Fim de jogo'), (placar ? 'Pontos: ' + placar + '   ' : '') + 'Toque para jogar de novo');
+    if (estado === 'contagem') API.texto(Math.ceil(contagem), W / 2, H / 2, 120, 'rgba(29,26,38,.8)', 'centro');
+    if (estado === 'pronto') { if (sala) cartaz('Sala ' + sala.codigo, ...sala.avisos); else cartaz('Pronto?', 'Toque aqui ou aperte uma tecla'); }
+    if (estado === 'fim') cartaz(fim.mensagem || (fim.ganhou ? 'Você ganhou!' : 'Fim de jogo'), ...(sala ? ['Pontos: ' + placar, ...sala.avisos] : [(placar ? 'Pontos: ' + placar + '   ' : '') + 'Toque para jogar de novo']));
   }
 
   addEventListener('resize', () => { if (estado === 'pronto') iniciarTudo(); else { medir(false); if (estado === 'erro') { base(); x.fillStyle = '#1d1a26'; x.fillRect(0, 0, W, H); } } });
@@ -244,6 +285,12 @@ const COMANDOS = [
     ['distancia(a, b)', 'distância entre dois objetos {x, y}'],
     ['aleatorio(a, b), inteiro(a, b)', 'número sorteado, quebrado ou inteiro'],
     ['sortear(lista), limitar(v, min, max)', 'um item da lista; prende um valor']]],
+  ['Salas online', [
+    ['(sem comando)', 'todo jogo já funciona em sala: todos começam juntos, com os mesmos sorteios, e vence quem fizer mais pontos. Os comandos abaixo servem para um ver e disputar com o outro na tela'],
+    ['compartilhar({ x, y, ... })', 'mostra dados seus aos outros da sala; chame em atualizar(). Números, textos e listas curtas'],
+    ['jogadores()', 'lista dos OUTROS da sala, vazia fora de sala. Cada um tem nome, cor, numero, pontos, jogando e dados (o que ele compartilhou; no começo vem vazio)'],
+    ['naSala()', 'verdadeiro dentro de uma sala'],
+    ['meuNumero(), minhaCor()', 'seu número, a partir de 0, e sua cor na sala; bons para escolher onde cada um começa']]],
   ['Efeitos', [
     ['som(nome)', "'pulo', 'moeda', 'batida', 'tiro', 'estouro', 'vitoria', 'derrota', 'clique'"],
     ['nota(frequencia, segundos)', 'toca uma nota'],

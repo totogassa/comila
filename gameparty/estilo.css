@@ -146,3 +146,7 @@ footer{padding:20px max(16px,3vw);background:var(--campo);color:#fff;font-size:1
 .palco.palco.cheia .controle.usa{position:absolute;inset:auto 0 0;background:none;border:0;margin:0;padding:0 24px 18px;pointer-events:none}.palco.cheia .controle>*,.palco.cheia .controle button{pointer-events:auto}.palco.cheia .cruz{pointer-events:none!important}.palco.cheia .controle{opacity:.8}
 @media(pointer:fine){.palco.palco.cheia .controle.usa{display:none}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+#j-sala{background:var(--rosa);border-radius:20px;padding:18px 20px;display:grid;gap:12px;justify-items:start}#j-sala h2{font-size:24px}#j-sala .titulo-lista{margin:0;width:100%}#j-sala .placar{width:100%}#j-sala p{margin:0}#j-sala p:empty{display:none}
+#s-codigo{width:8em;text-transform:uppercase;font-weight:800}#s-codigo::placeholder{text-transform:none;font-weight:400}.codigo{letter-spacing:.12em}
+.palco.em-sala [data-r]{display:none}.placar-sala{display:none}
+.palco.palco.cheia .placar-sala:not([hidden]){display:flex;position:absolute;top:50px;left:50%;transform:translateX(-50%);max-width:70%;gap:4px 14px;padding:4px 12px;border-radius:14px;background:#1d1a26a6;color:#fff;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;pointer-events:none}
