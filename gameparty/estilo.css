@@ -83,6 +83,9 @@ ol.placar{list-style:none;margin:0;padding:0}.placar li{display:flex;justify-con
 .controle.sem-direcao :is(.joy,.cruz),.controle.sem-acao .acao{display:none!important}.controle .acao{margin-left:auto}
 .joy{width:136px;height:136px;border-radius:50%;background:var(--tecla);touch-action:none;display:grid;place-items:center;flex:none}.joy i{width:58px;height:58px;border-radius:50%;background:var(--campo);pointer-events:none}
 [data-controle=joystick] .cruz,[data-controle=setas] .joy{display:none}
+.controle.so-setas .joy,.controle.so-joystick .cruz{display:none!important}.controle.so-setas .cruz,.controle.so-joystick .joy{display:grid!important}
+.trocas{list-style:none;margin:0;padding:0;border-radius:14px;background:var(--rosa)}.trocas li{padding:12px 16px;overflow-wrap:anywhere}.trocas li+li{border-top:1px solid var(--linha)}
+#dlg-corpo .lista .tecla{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);align-items:center;gap:12px}#dlg-corpo .marcar{display:flex;gap:10px;margin:0}
 .cruz{display:grid;grid-template:repeat(3,48px)/repeat(3,48px)}
 .controle button{border:0;background:var(--tecla);color:var(--tecla-txt);padding:0;touch-action:none;min-height:0;border-radius:10px}.controle button.on{background:#ffd23f;color:#1d1a26}
 .cruz svg{width:20px;fill:currentColor}

@@ -26,6 +26,12 @@ Em **Meus jogos**, **Editar jogo** abre o estúdio; o que muda ali só vai para 
 **Nome e capa** vale na hora, também no jogo publicado, sem mexer no código. O autor também tem o botão
 **Editar jogo** na página do próprio jogo.
 
+## Controles de cada jogo
+
+No estúdio, **Controles** deixa o dono do jogo escolher as teclas do computador, joystick, setas ou só o toque
+no celular, e o botão de ação e o nome dele. A escolha fica em `ctl`, junto do jogo, e vai para todos ao publicar.
+Quem entra vê um aviso com o que mudou naquele aparelho, uma vez por mudança; a lista fica também embaixo do jogo.
+
 ## Salas online
 
 Todo jogo feito para o motor pode ser jogado em sala, com até 8 pessoas e um código de 4 letras. A página

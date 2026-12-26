@@ -60,12 +60,73 @@ function avisarConvites() {
   if (novos.length && avisarConvites.ja !== novos.join()) { avisarConvites.ja = novos.join(); recado(`${nickDe(novos[0]) || 'Alguém'} deu a tag ${partidas[novos[0]].tag} para você. Veja em Configurações.`); }
 }
 
+// ---------- controles escolhidos pelo dono do jogo ----------
+// "ctl" vai junto do jogo: teclas { nome: tecla }, dir ('' cada jogador escolhe, 'joystick', 'setas' ou 'nada'),
+// acao ('' conforme o código, 'sim' ou 'nada') e rotulo, o nome do botão de ação.
+const NOME_ACAO = { esquerda: 'Para a esquerda', direita: 'Para a direita', cima: 'Para cima', baixo: 'Para baixo', acao: 'Ação' };
+const TECLAS = { ArrowLeft: 'Seta para a esquerda', ArrowRight: 'Seta para a direita', ArrowUp: 'Seta para cima', ArrowDown: 'Seta para baixo', ' ': 'Espaço', Enter: 'Enter' };
+for (const c of 'abcdefghijklmnopqrstuvwxyz0123456789') TECLAS[c] = c.toUpperCase();
+const COMUNS = { esquerda: ['ArrowLeft', 'a'], direita: ['ArrowRight', 'd'], cima: ['ArrowUp', 'w'], baixo: ['ArrowDown', 's'], acao: [' ', 'Enter'] };
+const comunsDe = n => Object.hasOwn(COMUNS, n) ? COMUNS[n] : [n];
+// Vem de outras pessoas: só passa o que é conhecido. Devolve null quando tudo está como o normal.
+function ctlValido(c) {
+  if (!c || typeof c !== 'object') return null;
+  const teclas = {};
+  for (const [n, t] of Object.entries(c.teclas && typeof c.teclas === 'object' ? c.teclas : {})) if ((Object.hasOwn(COMUNS, n) || /^[a-z0-9]$/.test(n)) && typeof t === 'string' && Object.hasOwn(TECLAS, t)) teclas[n] = t;
+  const v = { teclas, dir: ['joystick', 'setas', 'nada'].includes(c.dir) ? c.dir : '', acao: ['sim', 'nada'].includes(c.acao) ? c.acao : '', rotulo: txt(c.rotulo, 10).trim() };
+  return Object.keys(teclas).length || v.dir || v.acao || v.rotulo ? v : null;
+}
+// O que o código usa: nomes de controles e se há botões a mostrar no celular.
+function usoDoCodigo(c) {
+  const nomes = [], por = n => { if (!nomes.includes(n)) nomes.push(n); };
+  const chamadas = c.match(/\b(tecla|apertou)\s*\(/g) || [], lidas = [...c.matchAll(/\b(?:tecla|apertou)\s*\(\s*(['"`])(\w+)\1\s*\)/g)].map(m => m[2]);
+  for (const n of Object.keys(COMUNS)) if (lidas.includes(n)) por(n);
+  // tecla(variavel): o nome está em outro ponto do código. Sem isso, 'direita' pode ser só o alinhamento de um texto.
+  if (chamadas.length > lidas.length) for (const n of Object.keys(COMUNS)) if (new RegExp('[\'"`]' + n + '[\'"`]').test(c)) por(n);
+  for (const n of lidas) if (/^[a-z0-9]$/.test(n)) por(n);
+  const acao = nomes.includes('acao');
+  // "cima" sozinho com a ação costuma ser só outro jeito de pular.
+  return { nomes, le: chamadas.length > 0, acao, dir: ['esquerda', 'direita', 'baixo'].some(n => nomes.includes(n)) || (!acao && nomes.includes('cima')) };
+}
+const teclasDe = (n, teclas) => Object.hasOwn(teclas, n) ? [teclas[n]] : comunsDe(n).filter(t => !Object.values(teclas).includes(t));
+const juntar = l => l.map(t => TECLAS[t]).join(' ou ');
+const nomeDaAcao = (n, ctl) => n === 'acao' && ctl.rotulo ? ctl.rotulo : NOME_ACAO[n] || 'Comando ' + n.toUpperCase();
+// O que muda para quem joga neste aparelho. "estranho" é falso quando a escolha do dono já é a da pessoa.
+function mudancasDe(ctl, codigo) {
+  if (!ctl) return [];
+  const l = [], uso = usoDoCodigo(codigo), html = document.documentElement.dataset;
+  const noCelular = matchMedia('(pointer:coarse)').matches;
+  if (!noCelular || matchMedia('(any-pointer:fine)').matches) for (const n of uso.nomes) {
+    const agora = teclasDe(n, ctl.teclas), antes = comunsDe(n);
+    if (agora.join() === antes.join()) continue;
+    l.push({ id: n + '=' + agora.join('|'), estranho: true, html: `${esc(nomeDaAcao(n, ctl))}: ${agora.some(t => antes.includes(t)) ? `só <b>${esc(juntar(agora))}</b>` : `<b>${esc(juntar(agora) || 'nenhuma tecla')}</b>, no lugar de ${esc(juntar(antes))}`}` });
+  }
+  if (noCelular || ['portatil', 'fliperama'].includes(html.video)) {
+    if (ctl.dir === 'nada') l.push({ id: 'dir=nada', estranho: true, html: '<b>Sem joystick nem setas:</b> você joga tocando na tela' });
+    else if (ctl.dir) l.push({ id: 'dir=' + ctl.dir, estranho: html.controle !== ctl.dir, html: ctl.dir === 'setas' ? '<b>Setas</b> para as direções, no lugar do joystick' : '<b>Joystick</b> para as direções, no lugar das setas' });
+    if (ctl.acao === 'nada') l.push({ id: 'acao=nada', estranho: true, html: 'Este jogo <b>não mostra o botão de ação</b>' });
+  }
+  return l;
+}
+// Antes de jogar, conta o que mudou nos controles. Aparece de novo só se o dono mudar outra vez.
+async function avisarControles(g, codigo, aindaAqui) {
+  const l = mudancasDe(g.ctl, codigo), marca = l.map(m => m.id).join(), vistos = lembrar('controlesVistos', {}), visto = vistos[g.key] || '';
+  if (marca === visto || (!visto && !l.some(m => m.estranho))) return;
+  dialogo(l.length ? `<h2>Os controles mudaram</h2><p>O dono de ${esc(g.title)} escolheu controles diferentes para este jogo:</p><ul class="trocas">${l.map(m => `<li>${m.html}</li>`).join('')}</ul><p class="miudo">Vale só neste jogo. A lista também fica embaixo dele.</p><div class="linha"><button class="cheio">Entendi, jogar</button></div>`
+    : `<h2>Os controles voltaram ao normal</h2><p>${esc(g.title)} agora usa os mesmos controles dos outros jogos.</p><div class="linha"><button class="cheio">Entendi, jogar</button></div>`);
+  // O aviso de fechamento de uma janela anterior pode chegar atrasado: só vale com esta já fechada.
+  await new Promise(r => { const d = $('dlg'), f = () => { if (!d.open) { d.removeEventListener('close', f); r(); } }; d.addEventListener('close', f); });
+  if (!aindaAqui()) return;
+  if (marca) vistos[g.key] = marca; else delete vistos[g.key];
+  guardar('controlesVistos', vistos);
+}
+
 const daCasa = JOGOS_DA_CASA.map((j, i) => ({ ...j, uid: 'casa', key: 'casa~' + j.id, nick: 'Gameparty', cover: 'capas/' + j.id + '.jpg', at: -i }));
 function catalogo() {
   const l = [];
   for (const [uid, e] of Object.entries(estantes)) for (const g of Array.isArray(e.items) ? e.items : []) {
     if (!g || !/^[a-z0-9]{4,20}$/.test(g.id)) continue;
-    l.push({ id: g.id, uid, key: uid + '~' + g.id, title: txt(g.title, 60) || 'Sem nome', desc: txt(g.desc, 300), controls: txt(g.controls, 300), from: txt(g.from, 100), nick: nickDe(uid) || txt(g.nick, 24) || 'Alguém', cover: capaValida(g.cover), at: Number(g.at) || 0, mod: Number(g.mod) || 0 });
+    l.push({ id: g.id, uid, key: uid + '~' + g.id, title: txt(g.title, 60) || 'Sem nome', desc: txt(g.desc, 300), controls: txt(g.controls, 300), from: txt(g.from, 100), nick: nickDe(uid) || txt(g.nick, 24) || 'Alguém', cover: capaValida(g.cover), at: Number(g.at) || 0, mod: Number(g.mod) || 0, ctl: ctlValido(g.ctl) });
   }
   return [...l, ...daCasa];
 }
@@ -214,12 +275,13 @@ function criarPalco(alvo, ouvintes = {}) {
     rodar(c) {
       codigo = c; recomecar = () => p.rodar(c); moldura.replaceChildren();
       quadro = document.createElement('iframe');
-      quadro.setAttribute('sandbox', 'allow-scripts'); quadro.title = 'Jogo'; quadro.srcdoc = paginaDoJogo(c);
+      quadro.setAttribute('sandbox', 'allow-scripts'); quadro.title = 'Jogo'; const ctl = ouvintes.controles?.() || { teclas: {} }, uso = usoDoCodigo(c); quadro.srcdoc = paginaDoJogo(c, ctl.teclas);
       moldura.append(quadro);
-      controle.classList.toggle('usa', /\b(tecla|apertou)\s*\(/.test(c));
-      // Só aparece o que o jogo usa. Sem nome escrito no código, aparecem os dois.
-      const usaAcao = /['"`]acao['"`]/.test(c), usaDir = /['"`](esquerda|direita|baixo)['"`]/.test(c) || (!usaAcao && /['"`]cima['"`]/.test(c));
-      controle.classList.toggle('sem-direcao', usaAcao && !usaDir); controle.classList.toggle('sem-acao', usaDir && !usaAcao);
+      // Só aparece o que o jogo usa, a não ser que o dono tenha escolhido. Sem nome escrito no código, aparecem os dois.
+      const dir = ctl.dir ? ctl.dir !== 'nada' : uso.dir || (uso.le && !uso.acao), acao = ctl.acao ? ctl.acao === 'sim' : uso.acao || (uso.le && !uso.dir);
+      controle.classList.toggle('usa', dir || acao); controle.classList.toggle('sem-direcao', !dir); controle.classList.toggle('sem-acao', !acao);
+      controle.classList.toggle('so-joystick', ctl.dir === 'joystick'); controle.classList.toggle('so-setas', ctl.dir === 'setas');
+      controle.querySelector('.acao').textContent = ctl.rotulo || 'Ação';
     },
     // Jogo com página própria (o Comila): no site abre do repositório; no claude.ai, da cópia que vai junto (ver README).
     abrirFora(g) {
@@ -279,7 +341,7 @@ const usarModelo = v => { modeloEscolhido = Object.hasOwn(MODELOS, v) ? v : 'opu
 usarModelo(lembrar('modelo', 'opus'));
 const AJUSTES = { video: ['videogame', usarVideogame], controle: ['controle', usarControle], modelo: ['modelo', usarModelo] };
 $('btn-config').onclick = () => {
-  dialogo(`<h2>Configurações</h2><div class="eu-linha"><span>${nomeHtml(apelido || 'Sem apelido', eu)}</span><button type="button" id="d-perfil">Mudar apelido e tag</button></div><fieldset class="escolhas"><legend>Videogame</legend>${Object.entries(VIDEOGAMES).map(([v, [n, d]]) => `<label><input type="radio" name="video" value="${v}"${document.documentElement.dataset.video === v ? ' checked' : ''}>${d}<span>${n}</span></label>`).join('')}</fieldset><fieldset class="escolhas"><legend>Controle no celular</legend>${Object.entries(CONTROLES).map(([v, [n, d]]) => `<label><input type="radio" name="controle" value="${v}"${document.documentElement.dataset.controle === v ? ' checked' : ''}>${d}<span>${n}</span></label>`).join('')}</fieldset><p class="miudo">Vale para todos os jogos criados aqui, só para você. O Comila tem controles próprios.</p><fieldset class="escolhas"><legend>Quem faz os jogos</legend>${Object.entries(MODELOS).map(([v, [n, d]]) => `<label><input type="radio" name="modelo" value="${v}"${modeloEscolhido === v ? ' checked' : ''}><span>${n}</span><span class="miudo">${d}</span></label>`).join('')}</fieldset><p class="miudo">${noClaude ? 'Vale para os seus próximos pedidos. Se a sua conta não tiver o modelo escolhido, outro responde e o estúdio avisa.' : 'Neste site, escolha o mesmo modelo na conversa do claude.ai em que colar o pedido.'}</p><div class="linha"><button class="cheio">Pronto</button></div>`);
+  dialogo(`<h2>Configurações</h2><div class="eu-linha"><span>${nomeHtml(apelido || 'Sem apelido', eu)}</span><button type="button" id="d-perfil">Mudar apelido e tag</button></div><fieldset class="escolhas"><legend>Videogame</legend>${Object.entries(VIDEOGAMES).map(([v, [n, d]]) => `<label><input type="radio" name="video" value="${v}"${document.documentElement.dataset.video === v ? ' checked' : ''}>${d}<span>${n}</span></label>`).join('')}</fieldset><fieldset class="escolhas"><legend>Controle no celular</legend>${Object.entries(CONTROLES).map(([v, [n, d]]) => `<label><input type="radio" name="controle" value="${v}"${document.documentElement.dataset.controle === v ? ' checked' : ''}>${d}<span>${n}</span></label>`).join('')}</fieldset><p class="miudo">Vale para os jogos criados aqui, só para você. Se o dono de um jogo escolher outro controle, você recebe um aviso antes de jogar. O Comila tem controles próprios.</p><fieldset class="escolhas"><legend>Quem faz os jogos</legend>${Object.entries(MODELOS).map(([v, [n, d]]) => `<label><input type="radio" name="modelo" value="${v}"${modeloEscolhido === v ? ' checked' : ''}><span>${n}</span><span class="miudo">${d}</span></label>`).join('')}</fieldset><p class="miudo">${noClaude ? 'Vale para os seus próximos pedidos. Se a sua conta não tiver o modelo escolhido, outro responde e o estúdio avisa.' : 'Neste site, escolha o mesmo modelo na conversa do claude.ai em que colar o pedido.'}</p><div class="linha"><button class="cheio">Pronto</button></div>`);
   $('d-perfil').onclick = abrirPerfil;
   $('dlg-corpo').querySelectorAll('.escolhas').forEach(f => { f.onchange = e => { const [chave, usar] = AJUSTES[e.target.name]; usar(e.target.value); guardar(chave, e.target.value); }; });
 };
@@ -354,7 +416,7 @@ function atualizarListas() {
   const meus = Object.values(rascunhos).sort((a, b) => (b.at || 0) - (a.at || 0));
   // Publicados em outro aparelho e sem rascunho aqui.
   const soPub = catalogo().filter(g => g.uid === eu && !rascunhos[g.id]);
-  trocar($('meus'), meus.map(r => `<div class="cartao">${fotoHtml({ title: r.title, cover: capaValida(r.cover) })}<strong>${esc(r.title || 'Sem nome')}</strong><span class="miudo">${!pub.has(r.id) ? 'Rascunho' : r.pub && r.pub !== soma(r.code) ? 'Publicado. Suas últimas mudanças no jogo ainda não foram publicadas' : 'Publicado'}</span>
+  trocar($('meus'), meus.map(r => `<div class="cartao">${fotoHtml({ title: r.title, cover: capaValida(r.cover) })}<strong>${esc(r.title || 'Sem nome')}</strong><span class="miudo">${!pub.has(r.id) ? 'Rascunho' : r.pub && r.pub !== marcaDe(r) ? 'Publicado. Suas últimas mudanças no jogo ainda não foram publicadas' : 'Publicado'}</span>
     <div class="linha">${botoes(r.id)}${pub.has(r.id) ? `<button data-ver="${esc(r.id)}">Jogar</button>` : ''}<button data-codigo="${esc(r.id)}">Copiar código do jogo</button><button data-apagar="${esc(r.id)}">Apagar</button></div></div>`).join('')
     + soPub.map(g => `<div class="cartao">${fotoHtml(g)}<strong>${esc(g.title)}</strong><span class="miudo">Publicado</span><div class="linha">${botoes(g.id)}<button data-ver="${g.id}">Jogar</button></div></div>`).join('')
     || '<div class="vazio"><h2>Seu primeiro jogo começa aqui</h2><p>Descreva uma ideia para o Claude ou escreva o código você mesmo.</p><button class="cheio" data-novo>Criar jogo</button></div>');
@@ -386,12 +448,14 @@ $('meus').onclick = async e => {
 };
 // Marca curta do código, para saber se o rascunho difere do que está publicado.
 function soma(c) { let h = 5381; for (let i = 0; i < c.length; i++) h = (h * 33 ^ c.charCodeAt(i)) >>> 0; return h.toString(36) + c.length; }
+const marcaDe = r => soma(r.code + (ctlValido(r.ctl) ? JSON.stringify(ctlValido(r.ctl)) : ''));
 // O rascunho de um jogo meu. Busca o publicado quando não há rascunho aqui, ou quando outro aparelho publicou depois e aqui nada mudou.
 async function meuRascunho(id) {
   const r = rascunhos[id], g = eu && catalogo().find(g => g.id === id && g.uid === eu);
-  if (!g || (r && !(r.pub && g.mod > (r.mod || 0) && r.pub === soma(r.code)))) return r;
+  if (!g || (r && !(r.pub && g.mod > (r.mod || 0) && r.pub === marcaDe(r)))) return r;
   const code = await codigoDe(g);
-  const novo = { ...r, id, title: g.title, desc: g.desc, controls: g.controls, cover: g.cover, from: g.from, code, chat: r?.chat || [], mod: g.mod, pub: soma(code) };
+  const novo = { ...r, id, title: g.title, desc: g.desc, controls: g.controls, cover: g.cover, from: g.from, code, chat: r?.chat || [], mod: g.mod, ctl: g.ctl };
+  novo.pub = marcaDe(novo);
   if (atual?.id === id) atual = null;
   salvarRascunho(novo); return novo;
 }
@@ -453,7 +517,7 @@ async function despublicar(uid, id) {
 // Código de jogo: um texto único para mandar por mensagem e abrir em outro Gameparty.
 const PREFIXO = 'GAMEPARTY1:';
 function copiarJogo(r) {
-  const b = new TextEncoder().encode(JSON.stringify({ title: r.title, desc: r.desc, controls: r.controls, code: r.code, cover: r.cover, nick: apelido }));
+  const b = new TextEncoder().encode(JSON.stringify({ title: r.title, desc: r.desc, controls: r.controls, code: r.code, cover: r.cover, ctl: ctlValido(r.ctl), nick: apelido }));
   let s = ''; b.forEach(c => { s += String.fromCharCode(c); });
   copiar(PREFIXO + btoa(s), 'Código copiado. Quem receber abre em Meus jogos.');
 }
@@ -463,7 +527,7 @@ $('btn-importar').onclick = () => dialogo('<h2>Abrir código de jogo</h2><label>
     const j = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(t.slice(PREFIXO.length).replace(/\s/g, '')), c => c.charCodeAt(0))));
     if (typeof j.code !== 'string') throw 0;
     const id = novoId();
-    salvarRascunho({ id, title: txt(j.title, 60), desc: txt(j.desc, 300), controls: txt(j.controls, 300), code: j.code.slice(0, 200000), cover: capaValida(j.cover), from: j.nick ? 'Feito por ' + txt(j.nick, 24) : '', chat: [] });
+    salvarRascunho({ id, title: txt(j.title, 60), desc: txt(j.desc, 300), controls: txt(j.controls, 300), code: j.code.slice(0, 200000), cover: capaValida(j.cover), ctl: ctlValido(j.ctl), from: j.nick ? 'Feito por ' + txt(j.nick, 24) : '', chat: [] });
     fechar(); abrirRascunho(id);
   } catch (_) { $('d-erro').textContent = 'Esse código está incompleto. Copie tudo, começando por ' + PREFIXO; }
 });
@@ -479,12 +543,13 @@ async function abrirJogo(id) {
   }
   jogo = g;
   $('v-jogo').innerHTML = `<div class="jogo"><div class="jogo-info"><div id="j-palco"></div><section id="j-sala" aria-label="Sala online"></section><h1>${esc(g.title)}</h1>
-    <p class="miudo">por <span id="j-autor"></span>${g.from ? '. ' + esc(g.from) : ''}</p>${g.desc ? `<p>${esc(g.desc)}</p>` : ''}${g.controls ? `<p><b>Como jogar:</b> ${esc(g.controls)}</p>` : ''}
+    <p class="miudo">por <span id="j-autor"></span>${g.from ? '. ' + esc(g.from) : ''}</p>${g.desc ? `<p>${esc(g.desc)}</p>` : ''}${g.controls ? `<p><b>Como jogar:</b> ${esc(g.controls)}</p>` : ''}<div id="j-trocas"></div>
     <div class="linha">${eu && g.uid === eu ? '<button id="j-editar" class="cheio">Editar jogo</button>' : ''}<button id="j-curtir" class="cheio"></button>${g.fora ? '' : '<button id="j-remix">Fazer minha versão</button>'}<button id="j-link">Convidar alguém</button>${g.fora && noClaude ? `<a class="botao" href="${esc(g.fora.claude)}" target="_blank" rel="noopener">Abrir na página do ${esc(g.title)}</a>` : ''}${dono && g.uid !== 'casa' && g.uid !== eu ? '<button id="j-tirar">Tirar da festa</button>' : ''}</div></div>
     ${g.fora ? '' : '<aside class="jogo-lado"><h2>Recordes</h2><div id="j-placar"></div></aside>'}</div>`;
   $('v-jogo').firstElementChild.classList.toggle('largo', !!g.fora);
   let contou = false;
   palcoJogo = criarPalco($('j-palco'), {
+    controles: () => g.ctl,
     comecou() { if (!contou) { contou = true; gravarPartida({ plays: { [g.key]: (Number(meu('plays')[g.key]) || 0) + 1 } }); } },
     pronto() { salaPronta(); }, quero() { salaQuero(); }, estado(m) { salaEstado(m); },
     fim(p) { salaFim(p); if (p > 0 && p > (Number(meu('best')[g.key]) || 0)) { recado('Novo recorde seu: ' + p); gravarPartida({ best: { [g.key]: p } }).then(atualizarJogo); atualizarJogo(); } },
@@ -510,7 +575,7 @@ async function abrirJogo(id) {
   if ($('j-remix')) $('j-remix').onclick = async () => {
     try {
       const id = novoId();
-      salvarRascunho({ id, title: (g.title + ' 2').slice(0, 60), desc: g.desc, controls: g.controls, code: await codigoDe(g), cover: null, from: `Versão de ${g.title}, por ${g.nick}`, chat: [] });
+      salvarRascunho({ id, title: (g.title + ' 2').slice(0, 60), desc: g.desc, controls: g.controls, code: await codigoDe(g), ctl: g.ctl, cover: null, from: `Versão de ${g.title}, por ${g.nick}`, chat: [] });
       abrirRascunho(id);
     } catch (_) { recado('Não deu para copiar o jogo agora.'); }
   };
@@ -524,8 +589,14 @@ async function abrirJogo(id) {
   const p = palcoJogo;
   if (g.fora) return p.abrirFora(g);
   desenharSala();
-  if (salaPedida) { const c = salaPedida; salaPedida = ''; return abrirSala(c, false); }
-  try { const c = await codigoDe(g); if (p === palcoJogo && !sala) p.rodar(c); }
+  try {
+    const c = await codigoDe(g); if (p !== palcoJogo) return;
+    const l = mudancasDe(g.ctl, c);
+    if (l.length) $('j-trocas').innerHTML = `<p><b>Controles deste jogo:</b></p><ul class="trocas">${l.map(m => `<li>${m.html}</li>`).join('')}</ul>`;
+    await avisarControles(g, c, () => p === palcoJogo); if (p !== palcoJogo) return;
+    if (salaPedida) { const s = salaPedida; salaPedida = ''; return abrirSala(s, false); }
+    if (!sala) p.rodar(c);
+  }
   catch (_) { if (p === palcoJogo) p.espera('Não deu para carregar este jogo. Atualize a página para tentar de novo.'); }
 }
 function atualizarJogo() {
@@ -819,6 +890,7 @@ function montarEstudio() {
   porCodigo(atual.code); editor?.clearHistory();
   palcoE?.fim();
   palcoE = criarPalco($('e-palco'), {
+    controles: () => ctlValido(atual?.ctl),
     pronto() { mostrarErro(); },
     erro(msg, linha) { erroAtual = { msg, linha }; mostrarErro(); },
     log(m) { const l = $('e-log'); l.hidden = false; l.textContent = (l.textContent + m + '\n').slice(-4000); l.scrollTop = l.scrollHeight; }
@@ -851,6 +923,45 @@ function rodar() {
 }
 $('e-rodar').onclick = rodar;
 
+// Controles do jogo aberto no estúdio. Fica no rascunho; vai para os jogadores ao publicar.
+$('e-controles').onclick = () => {
+  if (!atual || pedindo) return;
+  salvarJa();
+  const r = atual, uso = usoDoCodigo(r.code), c = ctlValido(r.ctl) || { teclas: {}, dir: '', acao: '', rotulo: '' };
+  const publicado = (estantes[eu]?.items || []).some(g => g.id === r.id), usaToque = /\btoque\b/.test(r.code);
+  const nomes = uso.nomes, comBotao = c.acao ? c.acao === 'sim' : uso.acao || (uso.le && !uso.dir);
+  const DIRS = { '': ['Cada um escolhe', 'O que o jogador usa nas Configurações'], joystick: ['Joystick', ''], setas: ['Setas', ''], nada: ['Só tocar na tela', 'Sem joystick nem setas'] };
+  dialogo(`<h2>Controles do jogo</h2><p>Quem entrar no jogo vê um aviso com o que você mudou.</p>
+    <fieldset class="escolhas"><legend>Direções no celular</legend>${Object.entries(DIRS).map(([v, [n, d]]) => `<label><input type="radio" name="dir" value="${v}"${c.dir === v ? ' checked' : ''}>${CONTROLES[v]?.[1] || ''}<span>${n}</span>${d ? `<span class="miudo">${d}</span>` : ''}</label>`).join('')}</fieldset>
+    <label class="marcar"><input type="checkbox" id="d-acao"${comBotao ? ' checked' : ''}><span>Mostrar o botão de ação no celular</span></label>
+    <label>Nome do botão de ação<input id="d-rotulo" maxlength="10" autocomplete="off" placeholder="Ação" value="${esc(c.rotulo)}"></label>
+    <fieldset class="lista"><legend>Teclas no computador</legend>${nomes.length ? nomes.map(n => `<label class="tecla"><span>${esc(NOME_ACAO[n] || 'Comando ' + n.toUpperCase())}</span><select data-tecla="${n}"><option value="">Normal: ${esc(juntar(comunsDe(n)))}</option>${Object.entries(TECLAS).map(([t, m]) => `<option value="${esc(t)}"${c.teclas[n] === t ? ' selected' : ''}>${esc(m)}</option>`).join('')}</select></label>`).join('') : '<p>Este jogo não usa teclas, só o toque ou o mouse.</p>'}</fieldset>
+    <label>Como jogar<input id="d-controles" maxlength="300" value="${esc(r.controls)}"></label><p class="miudo">Confira se esse texto combina com os controles que você escolheu.</p>
+    <p id="d-erro" role="alert"></p><div class="linha"><button class="cheio" value="ok">Salvar</button><button type="button" id="d-normal">Voltar ao normal</button><button value="cancelar">Cancelar</button></div>`, f => {
+    const teclas = {}, erro = m => { $('d-erro').textContent = m; };
+    f.querySelectorAll('[data-tecla]').forEach(s => { if (s.value) teclas[s.dataset.tecla] = s.value; });
+    const rotulo = $('d-rotulo').value.trim(), nome = n => nomeDaAcao(n, { rotulo });
+    const dois = nomes.filter(n => teclas[n] && nomes.some(o => o !== n && teclas[o] === teclas[n]));
+    if (dois.length) return erro(`${TECLAS[teclas[dois[0]]]} está em dois lugares: ${nome(dois[0])} e ${nome(dois[1])}. Escolha teclas diferentes.`);
+    const sem = nomes.find(n => !teclasDe(n, teclas).length);
+    if (sem) return erro(`${nome(sem)} ficou sem tecla, porque você usou a dela em outro lugar. Escolha uma para ele também.`);
+    const auto = uso.acao || (uso.le && !uso.dir), quer = $('d-acao').checked;
+    let dir = f.querySelector('[name=dir]:checked').value;
+    if (dir === 'nada' && !uso.dir && !(uso.le && !uso.acao)) dir = '';
+    if (!usaToque && uso.le && (dir === 'nada' || (uso.acao && !quer)) && f.dataset.certeza !== '1') { f.dataset.certeza = '1'; return erro('Atenção: este jogo não usa o toque na tela. Sem esses botões, talvez não dê para jogar no celular. Toque em Salvar de novo se quiser assim mesmo.'); }
+    r.ctl = ctlValido({ teclas, dir, acao: quer === auto ? '' : quer ? 'sim' : 'nada', rotulo });
+    r.controls = $('d-controles').value.trim();
+    salvarRascunho(r); fechar(); atualizarListas(); rodar();
+    recado(publicado ? 'Controles salvos. Toque em Publicar para valer para todos.' : 'Controles salvos.');
+  });
+  delete $('dlg-corpo').dataset.certeza;
+  $('d-normal').onclick = () => {
+    $('dlg-corpo').querySelectorAll('[data-tecla]').forEach(s => { s.value = ''; });
+    $('dlg-corpo').querySelector('[name=dir][value=""]').checked = true;
+    $('d-rotulo').value = ''; $('d-acao').checked = uso.acao || (uso.le && !uso.dir);
+  };
+};
+
 // ---------- Claude ----------
 const REGRAS = () => `Você programa jogos 2D para o Gameparty, uma plataforma em que qualquer pessoa cria jogos. Escreva JavaScript puro para o motor descrito aqui. Os textos do jogo e os comentários ficam em português do Brasil, a não ser que a pessoa peça outra língua.
 
@@ -863,6 +974,7 @@ REGRAS TÉCNICAS
 - Não há internet, imagens externas, bibliotecas, DOM, localStorage nem alert. Desenhe tudo com as funções do motor, pixel() ou ctx. Não use emojis nos desenhos.
 - Não chame requestAnimationFrame nem setInterval. Não declare variáveis globais chamadas top, name, parent, window ou document. Nunca faça laços que possam não terminar.
 - Multiplique movimentos por dt. O jogo precisa funcionar com teclado E com toque (toque.x, toque.apertou); no celular há um joystick para as direções e um botão 'acao'.
+- Para direções e ação, leia sempre os nomes ('esquerda', 'direita', 'cima', 'baixo', 'acao'), nunca letras. A pessoa troca teclas e botões pelo botão Controles do estúdio, fora do código; se ela pedir só isso, conte onde fica em RESPOSTA e devolva o código igual.
 - Todo jogo também roda em sala online, com vários jogadores. Quando fizer sentido, mostre os outros: chame compartilhar({ x, y }) em atualizar() e desenhe jogadores() em desenhar(), com o.cor e o.nome. O jogo continua completo para uma pessoa só. Os dados dos outros podem faltar ou chegar atrasados: confira antes de usar. Se a pessoa pedir um jogo de vários jogadores, faça a disputa ou a ajuda entre eles com esses comandos.
 - Em jogos novos, comece o código com // tela larga, calcule tudo a partir de LARGURA dentro das funções e desenhe o cenário até LARGURA.
 
@@ -909,7 +1021,7 @@ function mostrarConversa(andamento) {
   c.innerHTML = l.join(''); c.scrollTop = c.scrollHeight;
   $('pedido').placeholder = atual.novo ? 'Um sapo que atravessa o rio pulando em vitórias-régias' : 'Deixe mais rápido e coloque um chefão';
   $('p-desfazer').hidden = !desfazer.length || !!pedindo;
-  $('p-parar').hidden = !pedindo; $('p-enviar').disabled = $('e-rodar').disabled = $('e-publicar').disabled = !!pedindo;
+  $('p-parar').hidden = !pedindo; $('p-enviar').disabled = $('e-rodar').disabled = $('e-controles').disabled = $('e-publicar').disabled = !!pedindo;
   editor?.setOption('readOnly', !!pedindo); $('editor').readOnly = !!pedindo;
 }
 const falar = (q, t) => { atual.chat = [...(atual.chat || []), { q, t: t.slice(0, 4000) }].slice(-30); };
@@ -999,12 +1111,12 @@ $('e-publicar').onclick = async () => {
     b.disabled = true; b.textContent = 'Publicando';
     try {
       const d = db.doc('games/' + eu), corpo = (await d.get()).data() || {}, itens = corpo.items || [], velho = itens.find(g => g.id === r.id);
-      const item = { id: r.id, title: r.title, desc: r.desc || '', controls: r.controls || '', from: r.from || '', nick: apelido, cover: r.cover, at: velho?.at || Date.now(), mod: Date.now() };
+      const item = { id: r.id, title: r.title, desc: r.desc || '', controls: r.controls || '', from: r.from || '', nick: apelido, cover: r.cover, at: velho?.at || Date.now(), mod: Date.now(), ...(ctlValido(r.ctl) ? { ctl: ctlValido(r.ctl) } : {}) };
       const novo = { nick: apelido, items: [item, ...itens.filter(g => g.id !== r.id)] };
       if (JSON.stringify(novo).length > 240000) throw { cheio: true };
       await db.doc(`games/${eu}/code/${r.id}`).set({ code: r.code });
       await d.set(novo); estantes[eu] = novo;
-      r.pub = soma(r.code); r.mod = item.mod; salvarRascunho(r);
+      r.pub = marcaDe(r); r.mod = item.mod; salvarRascunho(r);
       fechar(); recado(ja ? 'Jogo atualizado.' : 'Publicado! Agora é só chamar a galera.'); location.hash = 'jogo-' + r.id;
     } catch (e) {
       b.disabled = false; b.textContent = 'Tentar de novo';

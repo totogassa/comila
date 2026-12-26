@@ -1,6 +1,6 @@
 // Motor do Gameparty. Esta função é convertida em texto e roda DENTRO de um iframe
 // isolado (sandbox), junto com o código do jogo. Ela não enxerga nada desta página.
-function MOTOR(codigo) {
+function MOTOR(codigo, trocas) {
   // W muda só nos jogos com o comentário "// tela larga", e só entre partidas. sx e sy são o que sobra
   // da tela em volta da área do jogo; o fundo se estende até lá, para não haver faixas pretas.
   const H = 400, larga = /^\s*\/\/ *tela larga/mi.test(codigo);
@@ -48,7 +48,9 @@ function MOTOR(codigo) {
   const apertar = n => { if (!presas.has(n)) novas.add(n); presas.add(n); };
   const nomes = e => {
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-    return [NOMES[e.key], LETRAS[k], k].filter(Boolean);
+    // Teclas escolhidas pelo dono do jogo ({ acao: 'z' }): valem no lugar das comuns.
+    const escolhidos = Object.keys(trocas).filter(n => trocas[n] === k);
+    return escolhidos.length ? escolhidos : [NOMES[e.key], LETRAS[k], k].filter(n => n && !Object.hasOwn(trocas, n));
   };
   addEventListener('keydown', e => {
     if (e.ctrlKey || e.metaKey) return;
@@ -247,8 +249,8 @@ function MOTOR(codigo) {
 }
 
 // Monta a página que vai no iframe. O CSP impede o jogo de falar com a internet.
-function paginaDoJogo(codigo) {
-  const texto = JSON.stringify(codigo).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+function paginaDoJogo(codigo, trocas) {
+  const texto = [codigo, trocas || {}].map(v => JSON.stringify(v)).join(', ').replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
   return '<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8">'
     + '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data: blob:; media-src data: blob:">'
     + '<style>html,body{margin:0;height:100%;background:#1d1a26;overflow:hidden}body{display:grid;place-items:center}'
