@@ -33,12 +33,35 @@ let rascunhos = lembrar('rascunhos', {});
 let apelido = lembrar('apelido', '');
 const minhas = lembrar('partidas', { likes: {}, best: {}, plays: {} });
 
+// ---------- apelido e tag ----------
+// Em play/<pessoa>: "tag" é a sigla dela, "membros" quem ela convidou para usar, e "usa" qual ela mostra
+// ('' a própria, 'nenhuma', ou o número de quem convidou). O convite só vale enquanto o dono o mantiver.
+let perfil = lembrar('perfil', { tag: '', usa: '', membros: {} });
+const ehTag = t => typeof t === 'string' && /^[A-Z]{3}$/.test(t);
+const TAGS_VETADAS = ['CUS', 'FDP', 'VSF', 'PQP', 'VTC', 'TNC', 'SEX', 'XXX', 'KKK', 'NAZ', 'FUK', 'ASS', 'FAG'];
+const perfilDe = u => (u === eu ? { ...perfil, ...partidas[eu] } : partidas[u]) || {};
+const nickDe = u => { const n = u === eu ? apelido : txt(partidas[u]?.nick, 24) || txt(estantes[u]?.nick, 24); return n === 'Alguém' ? '' : n; };
+const convidou = (dono, u) => dono !== u && perfilDe(dono).membros?.[u] === true && ehTag(perfilDe(dono).tag);
+function tagDe(u) {
+  const p = perfilDe(u);
+  if (p.usa === 'nenhuma') return '';
+  if (p.usa && convidou(p.usa, u)) return perfilDe(p.usa).tag;
+  return ehTag(p.tag) ? p.tag : '';
+}
+const nomeHtml = (nick, tag) => (tag ? `<b class="tag">${esc(tag)}</b> ` : '') + esc(nick);
+const convites = () => eu ? Object.keys(partidas).filter(u => convidou(u, eu)) : [];
+function avisarConvites() {
+  const vistos = lembrar('convites', []), novos = convites().filter(u => !vistos.includes(u + partidas[u].tag));
+  $('btn-config').classList.toggle('novidade', novos.length > 0);
+  if (novos.length && avisarConvites.ja !== novos.join()) { avisarConvites.ja = novos.join(); recado(`${nickDe(novos[0]) || 'Alguém'} deu a tag ${partidas[novos[0]].tag} para você. Veja em Configurações.`); }
+}
+
 const daCasa = JOGOS_DA_CASA.map((j, i) => ({ ...j, uid: 'casa', key: 'casa~' + j.id, nick: 'Gameparty', cover: 'capas/' + j.id + '.jpg', at: -i }));
 function catalogo() {
   const l = [];
   for (const [uid, e] of Object.entries(estantes)) for (const g of Array.isArray(e.items) ? e.items : []) {
     if (!g || !/^[a-z0-9]{4,20}$/.test(g.id)) continue;
-    l.push({ id: g.id, uid, key: uid + '~' + g.id, title: txt(g.title, 60) || 'Sem nome', desc: txt(g.desc, 300), controls: txt(g.controls, 300), from: txt(g.from, 100), nick: txt(g.nick, 24) || txt(e.nick, 24) || 'Alguém', cover: capaValida(g.cover), at: Number(g.at) || 0 });
+    l.push({ id: g.id, uid, key: uid + '~' + g.id, title: txt(g.title, 60) || 'Sem nome', desc: txt(g.desc, 300), controls: txt(g.controls, 300), from: txt(g.from, 100), nick: nickDe(uid) || txt(g.nick, 24) || 'Alguém', cover: capaValida(g.cover), at: Number(g.at) || 0 });
   }
   return [...l, ...daCasa];
 }
@@ -63,7 +86,7 @@ async function codigoDe(g) {
 // Uma gravação por vez no meu documento de partidas.
 let filaPartida = Promise.resolve();
 function gravarPartida(mudanca) {
-  for (const c in mudanca) if (typeof mudanca[c] === 'object') Object.assign(minhas[c] ??= {}, mudanca[c]);
+  for (const c in mudanca) if (typeof mudanca[c] === 'object' && c !== 'membros') Object.assign(minhas[c] ??= {}, mudanca[c]);
   guardar('partidas', minhas);
   if (!db || !eu || !podeGravar) return Promise.resolve(false);
   return filaPartida = filaPartida.then(async () => {
@@ -99,7 +122,7 @@ async function conectar() {
     atualizarListas();
   }, falhou);
   ouvir('games', o => { estantes = o; if (eu && !apelido && o[eu]?.nick) apelido = txt(o[eu].nick, 24); });
-  ouvir('play', o => { partidas = o; });
+  ouvir('play', o => { partidas = o; const n = eu && txt(o[eu]?.nick, 24); if (n && n !== 'Alguém' && !apelido) apelido = n; avisarConvites(); });
   if (noClaude && eu && podeGravar) try {
     const s = await db.collection('data/users/' + eu).get();
     s.docs.forEach(d => { const r = d.data(); if (typeof r?.code === 'string' && (r.at || 0) > (rascunhos[d.id]?.at || 0) && atual?.id !== d.id) rascunhos[d.id] = { ...r, id: d.id }; });
@@ -217,19 +240,71 @@ const usarModelo = v => { modeloEscolhido = Object.hasOwn(MODELOS, v) ? v : 'opu
 usarModelo(lembrar('modelo', 'opus'));
 const AJUSTES = { video: ['videogame', usarVideogame], controle: ['controle', usarControle], modelo: ['modelo', usarModelo] };
 $('btn-config').onclick = () => {
-  dialogo(`<h2>Configurações</h2><fieldset class="escolhas"><legend>Videogame</legend>${Object.entries(VIDEOGAMES).map(([v, [n, d]]) => `<label><input type="radio" name="video" value="${v}"${document.documentElement.dataset.video === v ? ' checked' : ''}>${d}<span>${n}</span></label>`).join('')}</fieldset><fieldset class="escolhas"><legend>Controle no celular</legend>${Object.entries(CONTROLES).map(([v, [n, d]]) => `<label><input type="radio" name="controle" value="${v}"${document.documentElement.dataset.controle === v ? ' checked' : ''}>${d}<span>${n}</span></label>`).join('')}</fieldset><p class="miudo">Vale para todos os jogos criados aqui, só para você. O Comila tem controles próprios.</p><fieldset class="escolhas"><legend>Quem faz os jogos</legend>${Object.entries(MODELOS).map(([v, [n, d]]) => `<label><input type="radio" name="modelo" value="${v}"${modeloEscolhido === v ? ' checked' : ''}><span>${n}</span><span class="miudo">${d}</span></label>`).join('')}</fieldset><p class="miudo">${noClaude ? 'Vale para os seus próximos pedidos. Se a sua conta não tiver o modelo escolhido, outro responde e o estúdio avisa.' : 'Neste site, escolha o mesmo modelo na conversa do claude.ai em que colar o pedido.'}</p><div class="linha"><button class="cheio">Pronto</button></div>`);
+  dialogo(`<h2>Configurações</h2><div class="eu-linha"><span>${nomeHtml(apelido || 'Sem apelido', tagDe(eu))}</span><button type="button" id="d-perfil">Mudar apelido e tag</button></div><fieldset class="escolhas"><legend>Videogame</legend>${Object.entries(VIDEOGAMES).map(([v, [n, d]]) => `<label><input type="radio" name="video" value="${v}"${document.documentElement.dataset.video === v ? ' checked' : ''}>${d}<span>${n}</span></label>`).join('')}</fieldset><fieldset class="escolhas"><legend>Controle no celular</legend>${Object.entries(CONTROLES).map(([v, [n, d]]) => `<label><input type="radio" name="controle" value="${v}"${document.documentElement.dataset.controle === v ? ' checked' : ''}>${d}<span>${n}</span></label>`).join('')}</fieldset><p class="miudo">Vale para todos os jogos criados aqui, só para você. O Comila tem controles próprios.</p><fieldset class="escolhas"><legend>Quem faz os jogos</legend>${Object.entries(MODELOS).map(([v, [n, d]]) => `<label><input type="radio" name="modelo" value="${v}"${modeloEscolhido === v ? ' checked' : ''}><span>${n}</span><span class="miudo">${d}</span></label>`).join('')}</fieldset><p class="miudo">${noClaude ? 'Vale para os seus próximos pedidos. Se a sua conta não tiver o modelo escolhido, outro responde e o estúdio avisa.' : 'Neste site, escolha o mesmo modelo na conversa do claude.ai em que colar o pedido.'}</p><div class="linha"><button class="cheio">Pronto</button></div>`);
+  $('d-perfil').onclick = abrirPerfil;
   $('dlg-corpo').querySelectorAll('.escolhas').forEach(f => { f.onchange = e => { const [chave, usar] = AJUSTES[e.target.name]; usar(e.target.value); guardar(chave, e.target.value); }; });
 };
+
+function abrirPerfil() {
+  const p = perfilDe(eu), marcados = new Map(Object.entries(p.membros || {}).filter(([, v]) => v === true)), meusConvites = convites();
+  const podeDar = !!(db && eu && podeGravar);
+  let usa = p.usa && p.usa !== 'nenhuma' && !convidou(p.usa, eu) ? '' : p.usa || '';
+  const opcao = (v, html) => `<label><input type="radio" name="usa" value="${esc(v)}"${usa === v ? ' checked' : ''}><span>${html}</span></label>`;
+  dialogo(`<h2>Apelido e tag</h2><p class="previa" id="d-previa" aria-live="polite"></p>
+    <label>Apelido<input id="d-apelido" maxlength="24" required autocomplete="off" value="${esc(apelido)}"></label>
+    <label>Sua tag, com 3 letras<input id="d-tag" maxlength="3" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABC" value="${esc(ehTag(p.tag) ? p.tag : '')}"></label>
+    ${meusConvites.length ? `<fieldset class="lista"><legend>Tag ao lado do seu apelido</legend>${opcao('', 'A minha')}${meusConvites.map(u => opcao(u, `${nomeHtml('', perfilDe(u).tag)} de ${esc(nickDe(u) || 'Alguém')}`)).join('')}${opcao('nenhuma', 'Nenhuma')}</fieldset>` : ''}
+    <fieldset class="lista"><legend>Quem pode usar a sua tag</legend>${podeDar ? '<input id="d-quem" type="search" placeholder="Buscar apelido" aria-label="Buscar apelido"><div id="d-gente"></div><p class="miudo">Cada pessoa recebe um aviso e escolhe se quer usar. Se você desmarcar, ela perde a tag.</p>' : `<p class="miudo">${noClaude ? 'Para dar a sua tag a outras pessoas, sua conta precisa poder publicar nesta página.' : 'Dar a tag a outras pessoas só funciona onde os jogadores estão conectados.'}</p>`}</fieldset>
+    <p id="d-erro" role="alert"></p><div class="linha"><button class="cheio" value="ok">Salvar</button><button value="cancelar">Cancelar</button></div>`, async (f, b) => {
+    const nick = $('d-apelido').value.trim(), tag = $('d-tag').value, erro = m => { $('d-erro').textContent = m; };
+    if (!nick) return erro('Escreva um apelido.');
+    if (tag && !ehTag(tag)) return erro('A tag precisa ter exatamente 3 letras.');
+    if (TAGS_VETADAS.includes(tag)) return erro('Essa sigla não pode ser usada. Escolha outra.');
+    const outro = tag && tag !== p.tag && Object.keys(partidas).find(u => u !== eu && partidas[u].tag === tag);
+    if (outro) return erro(`A tag ${tag} já é de ${nickDe(outro) || 'outra pessoa'}. Escolha outra ou peça para usar essa.`);
+    if (marcados.size > 100) return erro('Dá para escolher até 100 pessoas.');
+    if (marcados.size && !tag) return erro('Escolha a sua tag antes de dar para outras pessoas.');
+    const membros = Object.fromEntries([...new Set([...Object.keys(p.membros || {}), ...marcados.keys()])].map(u => [u, marcados.has(u)]));
+    apelido = nick; perfil = { tag, usa, membros }; guardar('apelido', apelido); guardar('perfil', perfil);
+    b.disabled = true; const ok = await gravarPartida(perfil);
+    fechar(); atualizarListas();
+    recado(ok || !db ? 'Apelido e tag salvos.' : 'Salvo só neste aparelho. Os outros ainda não veem a mudança.');
+  });
+  const tagInput = $('d-tag');
+  const mostrar = () => {
+    const t = usa === 'nenhuma' ? '' : usa ? perfilDe(usa).tag : ehTag(tagInput.value) ? tagInput.value : '';
+    $('d-previa').innerHTML = nomeHtml($('d-apelido').value.trim() || 'Seu apelido', t);
+  };
+  tagInput.oninput = () => { tagInput.value = tagInput.value.normalize('NFD').replace(/[^a-z]/gi, '').toUpperCase().slice(0, 3); mostrar(); };
+  $('d-apelido').oninput = mostrar;
+  $('dlg-corpo').querySelectorAll('[name=usa]').forEach(x => { x.onchange = () => { usa = x.value; mostrar(); }; });
+  mostrar();
+  if (podeDar) {
+    const gente = [...new Set([...Object.keys(partidas), ...Object.keys(estantes)])].filter(u => u !== eu && nickDe(u)).map(u => ({ u, n: nickDe(u) }))
+      .sort((a, b) => marcados.has(b.u) - marcados.has(a.u) || a.n.localeCompare(b.n));
+    const vezes = {}; gente.forEach(g => { vezes[g.n] = (vezes[g.n] || 0) + 1; });
+    const listar = () => {
+      const q = $('d-quem').value.trim().toLowerCase(), l = gente.filter(g => g.n.toLowerCase().includes(q));
+      // Apelidos repetidos ganham o fim do número da pessoa, para não dar a tag à pessoa errada.
+      $('d-gente').innerHTML = l.slice(0, 40).map(g => `<label><input type="checkbox" value="${esc(g.u)}"${marcados.has(g.u) ? ' checked' : ''}><span>${nomeHtml(g.n, tagDe(g.u))}${vezes[g.n] > 1 ? ` <span class="miudo">final ${esc(g.u.slice(-4))}</span>` : ''}</span></label>`).join('')
+        + (l.length > 40 ? '<p class="miudo">Busque pelo apelido para ver mais.</p>' : '') || `<p>${q ? 'Ninguém com esse apelido.' : 'Ainda não há outros jogadores com apelido.'}</p>`;
+    };
+    $('d-quem').oninput = listar; $('d-quem').onkeydown = e => { if (e.key === 'Enter') e.preventDefault(); };
+    $('d-gente').onchange = e => { if (e.target.checked) marcados.set(e.target.value, true); else marcados.delete(e.target.value); };
+    listar();
+  }
+  guardar('convites', meusConvites.map(u => u + partidas[u].tag)); avisarConvites();
+}
 
 // ---------- listas ----------
 const fotoHtml = g => `<span class="foto">${g.cover ? `<img src="${esc(g.cover)}" alt="" loading="lazy">` : `<b>${esc(g.title || 'Sem nome')}</b>`}</span>`;
 const trocar = (el, html) => { if (el._html !== html) { el._html = html; el.innerHTML = html; } };
 function atualizarListas() {
   const n = numeros(), q = $('busca').value.trim().toLowerCase(), ordem = $('ordem').value;
-  let l = catalogo().filter(g => (g.title + ' ' + g.nick + ' ' + g.desc).toLowerCase().includes(q));
+  let l = catalogo().filter(g => (g.title + ' ' + g.nick + ' ' + tagDe(g.uid) + ' ' + g.desc).toLowerCase().includes(q));
   const valor = { novos: g => g.at, curtidos: g => n(g.key).likes, jogados: g => n(g.key).plays }[ordem];
   l.sort((a, b) => valor(b) - valor(a) || b.at - a.at);
-  trocar($('grade'), l.map(g => { const k = n(g.key); return `<a class="cartao" href="#jogo-${g.id}">${fotoHtml(g)}<strong>${esc(g.title)}</strong><span class="miudo">por ${esc(g.nick)}</span><span class="miudo">${plural(k.likes, 'curtida', 'curtidas')}, ${plural(k.plays, 'partida', 'partidas')}</span></a>`; }).join('')
+  trocar($('grade'), l.map(g => { const k = n(g.key); return `<a class="cartao" href="#jogo-${g.id}">${fotoHtml(g)}<strong>${esc(g.title)}</strong><span class="miudo">por ${nomeHtml(g.nick, tagDe(g.uid))}</span><span class="miudo">${plural(k.likes, 'curtida', 'curtidas')}, ${plural(k.plays, 'partida', 'partidas')}</span></a>`; }).join('')
     || '<div class="vazio"><p>Nenhum jogo com esse nome. Que tal criar?</p></div>');
 
   const pub = new Set((eu && estantes[eu]?.items || []).map(g => g.id));
@@ -304,7 +379,7 @@ async function abrirJogo(id) {
   }
   jogo = g;
   $('v-jogo').innerHTML = `<div class="jogo"><div class="jogo-info"><div id="j-palco"></div><h1>${esc(g.title)}</h1>
-    <p class="miudo">por ${esc(g.nick)}${g.from ? '. ' + esc(g.from) : ''}</p>${g.desc ? `<p>${esc(g.desc)}</p>` : ''}${g.controls ? `<p><b>Como jogar:</b> ${esc(g.controls)}</p>` : ''}
+    <p class="miudo">por <span id="j-autor"></span>${g.from ? '. ' + esc(g.from) : ''}</p>${g.desc ? `<p>${esc(g.desc)}</p>` : ''}${g.controls ? `<p><b>Como jogar:</b> ${esc(g.controls)}</p>` : ''}
     <div class="linha"><button id="j-curtir" class="cheio"></button>${g.fora ? '' : '<button id="j-remix">Fazer minha versão</button>'}<button id="j-link">Convidar alguém</button>${g.fora && noClaude ? `<a class="botao" href="${esc(g.fora.claude)}" target="_blank" rel="noopener">Abrir na página do ${esc(g.title)}</a>` : ''}${dono && g.uid !== 'casa' && g.uid !== eu ? '<button id="j-tirar">Tirar da festa</button>' : ''}</div></div>
     ${g.fora ? '' : '<aside class="jogo-lado"><h2>Recordes</h2><div id="j-placar"></div></aside>'}</div>`;
   $('v-jogo').firstElementChild.classList.toggle('largo', !!g.fora);
@@ -343,17 +418,16 @@ function atualizarJogo() {
   if (!jogo) return;
   if (jogo.procurando) { if (nuvemPronta || catalogo().some(g => g.id === jogo.id)) { if (!jogo.fim) { const { id } = jogo; abrirJogo(id).then(() => { if (jogo?.procurando) jogo.fim = nuvemPronta; }); } } return; }
   if (!$('j-curtir')) return;
+  trocar($('j-autor'), nomeHtml(nickDe(jogo.uid) || jogo.nick, tagDe(jogo.uid)));
   const likes = numeros()(jogo.key).likes, k = jogo.key;
   $('j-curtir').textContent = (meu('likes')[k] ? 'Curtido' : 'Curtir') + (likes ? ' (' + likes + ')' : '');
   $('j-curtir').setAttribute('aria-pressed', !!meu('likes')[k]);
   if (!$('j-placar')) return;
-  const todos = Object.entries(partidas).filter(([u]) => u !== eu).map(([, p]) => ({ n: txt(p.nick, 24) || 'Alguém', b: Number(p.best?.[k]) || 0 }));
-  todos.push({ n: (apelido || 'Você') + (apelido ? ' (você)' : ''), b: Number(meu('best')[k]) || 0 });
+  const todos = Object.entries(partidas).filter(([u]) => u !== eu).map(([u, p]) => ({ n: txt(p.nick, 24) || 'Alguém', tag: tagDe(u), b: Number(p.best?.[k]) || 0 }));
+  todos.push({ n: (apelido || 'Você') + (apelido ? ' (você)' : ''), tag: tagDe(eu), b: Number(meu('best')[k]) || 0 });
   const l = todos.filter(r => r.b > 0).sort((a, b) => b.b - a.b).slice(0, 10);
-  trocar($('j-placar'), l.length ? `<ol class="placar">${l.map((r, i) => `<li><span>${i + 1}. ${esc(r.n)}</span><b>${r.b}</b></li>`).join('')}</ol>${apelido ? '' : '<button id="j-apelido">Escolher apelido</button>'}` : '<p>Ninguém marcou pontos ainda. O primeiro lugar está livre.</p>');
-  if ($('j-apelido')) $('j-apelido').onclick = () => dialogo('<h2>Seu apelido</h2><label>É o nome que os outros veem nos recordes<input id="d-apelido" maxlength="24" required></label><div class="linha"><button class="cheio" value="ok">Salvar</button></div>', () => {
-    apelido = $('d-apelido').value.trim(); if (!apelido) return; guardar('apelido', apelido); fechar(); gravarPartida({}).then(atualizarJogo); atualizarJogo();
-  });
+  trocar($('j-placar'), l.length ? `<ol class="placar">${l.map((r, i) => `<li><span>${i + 1}. ${nomeHtml(r.n, r.tag)}</span><b>${r.b}</b></li>`).join('')}</ol>${apelido ? '' : '<button id="j-apelido">Escolher apelido</button>'}` : '<p>Ninguém marcou pontos ainda. O primeiro lugar está livre.</p>');
+  if ($('j-apelido')) $('j-apelido').onclick = abrirPerfil;
 }
 
 // ---------- estúdio ----------

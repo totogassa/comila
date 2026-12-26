@@ -114,6 +114,14 @@ dialog::backdrop{background:#1d1a26b0}
 .escolhas{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;border:0;margin:0;padding:0}.escolhas legend{font-weight:600;padding:0 0 10px}
 #dlg-corpo .escolhas label{display:grid;gap:8px;justify-items:center;border:2px solid var(--linha);border-radius:14px;padding:14px 10px;cursor:pointer}#dlg-corpo .escolhas label{align-content:center;text-align:center}.escolhas .miudo{font-weight:400;margin-top:-6px}#dlg-corpo .escolhas label:has(:checked){border-color:var(--azul-txt);background:var(--rosa)}#dlg-corpo .escolhas label:has(:focus-visible){outline:3px solid var(--azul-txt);outline-offset:2px}
 .escolhas input{position:absolute;opacity:0;width:1px;height:1px;min-height:0;padding:0}.escolhas svg{height:72px}
+.tag{display:inline-block;background:var(--azul);color:#fff;font:800 .8em/1.5 Figtree,system-ui,sans-serif;padding:0 .45em;border-radius:6px;vertical-align:.06em}
+.novidade::after{content:"";display:inline-block;width:10px;height:10px;border-radius:50%;background:#ffd23f;margin-left:7px}
+.eu-linha{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;background:var(--rosa);border-radius:14px;padding:12px 14px;font-weight:600;overflow-wrap:anywhere}
+.previa{background:var(--rosa);border-radius:14px;padding:16px;text-align:center;font-size:24px;font-weight:800;margin:0;overflow-wrap:anywhere}
+#d-tag{text-transform:uppercase;width:7em;font-weight:800}#d-tag::placeholder{font-weight:400}
+.lista{border:0;margin:0;padding:0;display:grid;gap:6px}.lista legend{font-weight:600;padding:0 0 8px}.lista p{margin:4px 0 0}
+#dlg-corpo .lista label{display:flex;align-items:center;gap:10px;min-height:44px;overflow-wrap:anywhere}.lista :is([type=radio],[type=checkbox]){width:20px;height:20px;min-height:0;flex:none;margin:0;padding:0;accent-color:var(--azul)}
+#d-gente{max-height:230px;overflow-y:auto}
 #recado{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:12px;font-weight:600;max-width:calc(100vw - 32px);width:max-content;z-index:9}#recado:empty{display:none}
 footer{padding:20px max(16px,3vw);background:var(--campo);color:#fff;font-size:14px}
 
