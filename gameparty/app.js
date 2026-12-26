@@ -112,16 +112,31 @@ function avisoDb(m) { $('aviso-db').textContent = m; $('aviso-db').hidden = !m; 
 const SETAS = { cima: 'M10 3 18 16H2Z', esquerda: 'M3 10 16 2V18Z', direita: 'M17 10 4 2V18Z', baixo: 'M10 17 2 4H18Z' };
 function criarPalco(alvo, ouvintes = {}) {
   alvo.innerHTML = `<div class="palco"><div class="moldura"></div>
-    <div class="controle"><div class="cruz">${['', 'cima', '', 'esquerda', '', 'direita', '', 'baixo', ''].map(n => n ? `<button type="button" data-t="${n}" aria-label="${n}"><svg viewBox="0 0 20 20"><path d="${SETAS[n]}"/></svg></button>` : '<i></i>').join('')}</div><button type="button" class="acao" data-t="acao">Ação</button></div>
-    <div class="palco-pe"><button type="button" data-r>Recomeçar</button><button type="button" class="cheio" data-c><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 8V3h5M12 3h5v5M17 12v5h-5M8 17H3v-5" fill="none" stroke="currentColor" stroke-width="2.5"/></svg><span>Tela cheia</span></button></div></div>`;
+    <div class="controle"><div class="joy" role="img" aria-label="Joystick"><i></i></div><div class="cruz">${['', 'cima', '', 'esquerda', '', 'direita', '', 'baixo', ''].map(n => n ? `<button type="button" data-t="${n}" aria-label="${n}"><svg viewBox="0 0 20 20"><path d="${SETAS[n]}"/></svg></button>` : '<i></i>').join('')}</div><button type="button" class="acao" data-t="acao">Ação</button></div>
+    <div class="palco-pe"><button type="button" data-r aria-label="Recomeçar"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 6A7.5 7.5 0 1 0 17.5 11M17 2v5h-5" fill="none" stroke="currentColor" stroke-width="2.5"/></svg><span>Recomeçar</span></button><button type="button" class="cheio" data-c><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 8V3h5M12 3h5v5M17 12v5h-5M8 17H3v-5" fill="none" stroke="currentColor" stroke-width="2.5"/></svg><span>Tela cheia</span></button></div></div>`;
   const palco = alvo.firstElementChild, moldura = palco.querySelector('.moldura'), controle = palco.querySelector('.controle');
-  let quadro = null, codigo = '', pedidoFoto = null, recomecar = null, embutido = null;
+  let quadro = null, codigo = '', pedidoFoto = null, recomecar = null;
   const enviar = m => quadro?.contentWindow?.postMessage(m, '*');
   controle.querySelectorAll('[data-t]').forEach(b => {
     const m = ativo => e => { e.preventDefault(); b.classList.toggle('on', ativo); enviar({ gp: 'tecla', nome: b.dataset.t, ativo }); };
     b.onpointerdown = m(true); b.onpointerup = b.onpointercancel = b.onpointerleave = m(false);
     b.oncontextmenu = e => e.preventDefault();
   });
+  // Joystick: o quanto o dedo sai do centro vira uma ou duas direções.
+  const joy = controle.querySelector('.joy'), dirs = new Set();
+  const guiar = e => {
+    const r = joy.getBoundingClientRect(), raio = r.width / 2;
+    let dx = 0, dy = 0;
+    if (e) { dx = (e.clientX - r.left) / raio - 1; dy = (e.clientY - r.top) / raio - 1; }
+    const d = Math.hypot(dx, dy), k = d > 0.75 ? 0.75 / d : 1, solto = d < 0.25;
+    joy.firstElementChild.style.translate = `${dx * k * raio}px ${dy * k * raio}px`;
+    const quer = { esquerda: dx < -0.38 * d, direita: dx > 0.38 * d, cima: dy < -0.38 * d, baixo: dy > 0.38 * d };
+    for (const n in quer) { const v = quer[n] && !solto; if (v !== dirs.has(n)) { dirs[v ? 'add' : 'delete'](n); enviar({ gp: 'tecla', nome: n, ativo: v }); } }
+  };
+  joy.onpointerdown = e => { e.preventDefault(); try { joy.setPointerCapture(e.pointerId); } catch (_) { /* segue sem captura */ } joy.dataset.dedo = e.pointerId; guiar(e); };
+  joy.onpointermove = e => { if (joy.dataset.dedo === String(e.pointerId)) guiar(e); };
+  joy.onpointerup = joy.onpointercancel = joy.onlostpointercapture = e => { if (joy.dataset.dedo === String(e.pointerId)) { delete joy.dataset.dedo; guiar(null); } };
+  joy.oncontextmenu = e => e.preventDefault();
   const aoReceber = e => {
     if (!quadro || e.source !== quadro.contentWindow || e.data?.gp !== 1) return;
     const m = e.data;
@@ -140,32 +155,21 @@ function criarPalco(alvo, ouvintes = {}) {
       quadro.setAttribute('sandbox', 'allow-scripts'); quadro.title = 'Jogo'; quadro.srcdoc = paginaDoJogo(c);
       moldura.append(quadro);
       controle.classList.toggle('usa', /\b(tecla|apertou)\s*\(/.test(c));
+      // Só aparece o que o jogo usa. Sem nome escrito no código, aparecem os dois.
+      const usaAcao = /['"`]acao['"`]/.test(c), usaDir = /['"`](esquerda|direita|baixo)['"`]/.test(c) || (!usaAcao && /['"`]cima['"`]/.test(c));
+      controle.classList.toggle('sem-direcao', usaAcao && !usaDir); controle.classList.toggle('sem-acao', usaDir && !usaAcao);
     },
-    // Jogo com página própria (o Comila): no site abre do repositório; no claude.ai, a página dele aparece embutida.
-    async abrirFora(g) {
-      recomecar = () => p.abrirFora(g); quadro = null; embutido?.remove(); embutido = null;
-      const caixa = document.createElement(noClaude ? 'div' : 'iframe');
-      caixa.className = 'fora'; caixa.title = g.title; moldura.replaceChildren(caixa);
-      if (!noClaude) {
-        caixa.allow = 'fullscreen; autoplay; clipboard-write';
-        caixa.onload = () => { caixa.focus(); ouvintes.comecou?.(); };
-        caixa.src = g.fora.site; return;
-      }
-      caixa.innerHTML = `<a href="${esc(g.fora.claude)}" target="_blank" rel="noopener">Abrir o ${esc(g.title)} na página dele</a>`;
-      try {
-        const embed = await window.claude.use('embed');
-        if (!caixa.isConnected) return;
-        const e = await embed?.render?.(caixa, { server: 'Artifacts', tool: 'render_artifact', input: { slug: g.fora.claude } });
-        if (!e) return;
-        if (!caixa.isConnected) return e.remove();
-        embutido = e;
-        const viu = s => { if (s === 'live') ouvintes.comecou?.(); };
-        viu(e.status); e.onStatus?.(s => viu(s?.status));
-      } catch (_) { /* fica o link */ }
+    // Jogo com página própria (o Comila): no site abre do repositório; no claude.ai, da cópia que vai junto (ver README).
+    abrirFora(g) {
+      recomecar = () => p.abrirFora(g); quadro = null;
+      const caixa = document.createElement('iframe');
+      caixa.className = 'fora'; caixa.title = g.title; caixa.allow = 'fullscreen; autoplay; clipboard-write';
+      caixa.onload = () => { caixa.focus(); ouvintes.comecou?.(); };
+      caixa.src = noClaude ? g.fora.copia : g.fora.site; moldura.replaceChildren(caixa);
     },
     espera(html) { quadro = null; recomecar = null; codigo = ''; moldura.innerHTML = `<div class="espera">${html}</div>`; },
     foto: () => new Promise(r => { if (!quadro) return r(null); pedidoFoto = r; enviar({ gp: 'foto' }); setTimeout(() => { if (pedidoFoto === r) { pedidoFoto = null; r(null); } }, 1500); }),
-    fim() { removeEventListener('message', aoReceber); document.removeEventListener('fullscreenchange', aoMudar); removeEventListener('keydown', aoEsc); if (palco.classList.contains('cheia')) porCheia(false); embutido?.remove(); embutido = null; alvo.replaceChildren(); }
+    fim() { removeEventListener('message', aoReceber); document.removeEventListener('fullscreenchange', aoMudar); removeEventListener('keydown', aoEsc); if (palco.classList.contains('cheia')) porCheia(false); alvo.replaceChildren(); }
   };
   palco.querySelector('[data-r]').onclick = () => recomecar?.();
   const cheia = palco.querySelector('[data-c]');
@@ -173,7 +177,8 @@ function criarPalco(alvo, ouvintes = {}) {
   // Assim funciona no iPhone, que só permite tela cheia para vídeos.
   function porCheia(v) {
     palco.classList.toggle('cheia', v); document.documentElement.classList.toggle('tem-cheia', v);
-    cheia.lastElementChild.textContent = v ? 'Sair da tela cheia' : 'Tela cheia';
+    cheia.title = v ? 'Sair da tela cheia' : ''; cheia.setAttribute('aria-label', v ? 'Sair da tela cheia' : 'Tela cheia');
+    cheia.querySelector('path').setAttribute('d', v ? 'M8 3v5H3M12 3v5h5M17 12h-5v5M3 12h5v5' : 'M3 8V3h5M12 3h5v5M17 12v5h-5M8 17H3v-5');
     if (v) document.documentElement.requestFullscreen?.()?.catch(() => {});
     else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     moldura.querySelector('iframe')?.focus();
@@ -197,9 +202,12 @@ const VIDEOGAMES = {
 };
 function usarVideogame(v) { document.documentElement.dataset.video = Object.hasOwn(VIDEOGAMES, v) ? v : 'normal'; }
 usarVideogame(lembrar('videogame', 'normal'));
+const usarControle = v => { document.documentElement.dataset.controle = v === 'setas' ? 'setas' : 'joystick'; };
+usarControle(lembrar('controle', 'joystick'));
+const CONTROLES = { joystick: ['Joystick', '<svg viewBox="0 0 96 72"><circle cx="48" cy="36" r="32" fill="#ff8fb1"/><circle cx="58" cy="29" r="16" fill="#e8402a"/></svg>'], setas: ['Setas', '<svg viewBox="0 0 96 72"><path d="M37 3h22v22h22v22H59v22H37V47H15V25h22Z" fill="#ff8fb1"/><path d="M48 8l6 9H42ZM48 64l6-9H42ZM20 36l9-6v12ZM76 36l-9-6v12Z" fill="#e8402a"/></svg>'] };
 $('btn-config').onclick = () => {
-  dialogo(`<h2>Configurações</h2><fieldset class="escolhas"><legend>Videogame</legend>${Object.entries(VIDEOGAMES).map(([v, [n, d]]) => `<label><input type="radio" name="video" value="${v}"${document.documentElement.dataset.video === v ? ' checked' : ''}>${d}<span>${n}</span></label>`).join('')}</fieldset><p class="miudo">Muda a aparência em volta de todos os jogos, só para você.</p><div class="linha"><button class="cheio">Pronto</button></div>`);
-  $('dlg-corpo').querySelector('.escolhas').onchange = e => { usarVideogame(e.target.value); guardar('videogame', e.target.value); };
+  dialogo(`<h2>Configurações</h2><fieldset class="escolhas"><legend>Videogame</legend>${Object.entries(VIDEOGAMES).map(([v, [n, d]]) => `<label><input type="radio" name="video" value="${v}"${document.documentElement.dataset.video === v ? ' checked' : ''}>${d}<span>${n}</span></label>`).join('')}</fieldset><fieldset class="escolhas"><legend>Controle no celular</legend>${Object.entries(CONTROLES).map(([v, [n, d]]) => `<label><input type="radio" name="controle" value="${v}"${document.documentElement.dataset.controle === v ? ' checked' : ''}>${d}<span>${n}</span></label>`).join('')}</fieldset><p class="miudo">Vale para todos os jogos criados aqui, só para você. O Comila tem controles próprios.</p><div class="linha"><button class="cheio">Pronto</button></div>`);
+  $('dlg-corpo').querySelectorAll('.escolhas').forEach(f => { f.onchange = e => { (e.target.name === 'video' ? usarVideogame : usarControle)(e.target.value); guardar(e.target.name === 'video' ? 'videogame' : 'controle', e.target.value); }; });
 };
 
 // ---------- listas ----------
@@ -286,7 +294,7 @@ async function abrirJogo(id) {
   jogo = g;
   $('v-jogo').innerHTML = `<div class="jogo"><div class="jogo-info"><div id="j-palco"></div><h1>${esc(g.title)}</h1>
     <p class="miudo">por ${esc(g.nick)}${g.from ? '. ' + esc(g.from) : ''}</p>${g.desc ? `<p>${esc(g.desc)}</p>` : ''}${g.controls ? `<p><b>Como jogar:</b> ${esc(g.controls)}</p>` : ''}
-    <div class="linha"><button id="j-curtir" class="cheio"></button>${g.fora ? '' : '<button id="j-remix">Fazer minha versão</button>'}<button id="j-link">Convidar alguém</button>${dono && g.uid !== 'casa' && g.uid !== eu ? '<button id="j-tirar">Tirar da festa</button>' : ''}</div></div>
+    <div class="linha"><button id="j-curtir" class="cheio"></button>${g.fora ? '' : '<button id="j-remix">Fazer minha versão</button>'}<button id="j-link">Convidar alguém</button>${g.fora && noClaude ? `<a class="botao" href="${esc(g.fora.claude)}" target="_blank" rel="noopener">Abrir na página do ${esc(g.title)}</a>` : ''}${dono && g.uid !== 'casa' && g.uid !== eu ? '<button id="j-tirar">Tirar da festa</button>' : ''}</div></div>
     ${g.fora ? '' : '<aside class="jogo-lado"><h2>Recordes</h2><div id="j-placar"></div></aside>'}</div>`;
   $('v-jogo').firstElementChild.classList.toggle('largo', !!g.fora);
   let contou = false;
@@ -428,7 +436,8 @@ REGRAS TÉCNICAS
 - O motor já mostra a tela de início e a de fim de jogo e cuida de recomeçar. Não faça telas de menu.
 - Não há internet, imagens externas, bibliotecas, DOM, localStorage nem alert. Desenhe tudo com as funções do motor, pixel() ou ctx. Não use emojis nos desenhos.
 - Não chame requestAnimationFrame nem setInterval. Não declare variáveis globais chamadas top, name, parent, window ou document. Nunca faça laços que possam não terminar.
-- Multiplique movimentos por dt. O jogo precisa funcionar com teclado E com toque (toque.x, toque.apertou); no celular há botões para direcionais e 'acao'.
+- Multiplique movimentos por dt. O jogo precisa funcionar com teclado E com toque (toque.x, toque.apertou); no celular há um joystick para as direções e um botão 'acao'.
+- Em jogos novos, comece o código com // tela larga, calcule tudo a partir de LARGURA dentro das funções e desenhe o cenário até LARGURA.
 
 QUALIDADE
 - O jogo é divertido desde o primeiro segundo, começa fácil e fica mais difícil aos poucos, e tem um jeito claro de perder ou ganhar.

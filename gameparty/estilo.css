@@ -80,6 +80,9 @@ ol.placar{list-style:none;margin:0;padding:0}.placar li{display:flex;justify-con
 @media(max-width:640px){[data-video=portatil] .palco{padding:14px}[data-video=tv] .palco{padding:14px}[data-video=tv] .moldura{padding:10px}[data-video=tv] .moldura::after{inset:10px}[data-video=fliperama] .moldura{margin:10px 10px 0;padding:8px}[data-video=fliperama] .palco .controle.usa{padding:14px 12px}}
 .controle{display:none;justify-content:space-between;align-items:center;padding:14px 6px 4px;touch-action:none;user-select:none;-webkit-user-select:none}
 @media(pointer:coarse){.controle.usa{display:flex}}
+.controle.sem-direcao :is(.joy,.cruz),.controle.sem-acao .acao{display:none!important}.controle .acao{margin-left:auto}
+.joy{width:136px;height:136px;border-radius:50%;background:var(--tecla);touch-action:none;display:grid;place-items:center;flex:none}.joy i{width:58px;height:58px;border-radius:50%;background:var(--campo);pointer-events:none}
+[data-controle=joystick] .cruz,[data-controle=setas] .joy{display:none}
 .cruz{display:grid;grid-template:repeat(3,48px)/repeat(3,48px)}
 .controle button{border:0;background:var(--tecla);color:var(--tecla-txt);padding:0;touch-action:none;min-height:0;border-radius:10px}.controle button.on{background:#ffd23f;color:#1d1a26}
 .cruz svg{width:20px;fill:currentColor}
@@ -119,13 +122,13 @@ footer{padding:20px max(16px,3vw);background:var(--campo);color:#fff;font-size:1
 .palco .fora{height:min(72vh,760px);aspect-ratio:auto;background:none}.palco iframe.fora{background:#0a4527}
 @media(max-width:640px) and (orientation:portrait){.palco .fora{height:max(72vh,600px)}}
 .jogo.largo{grid-template-columns:minmax(0,1fr)}
-.palco div.fora>a{display:inline-block;padding:12px;color:inherit}
-.palco-pe button.cheio{gap:8px;color:#fff}.palco-pe button.cheio:hover{background:#162fa8}:is([data-video=normal] .palco:not(.cheia)) .palco-pe button.cheio{border-color:var(--azul)}.palco-pe svg{width:18px}
+.palco-pe button{gap:8px}.palco-pe button.cheio{color:#fff}.palco-pe button.cheio:hover{background:#162fa8}:is([data-video=normal] .palco:not(.cheia)) .palco-pe button.cheio{border-color:var(--azul)}.palco-pe svg{width:18px}
 .tem-cheia{overflow:hidden}
-.palco.palco.cheia{position:fixed;inset:0;z-index:8;display:grid;grid-template-rows:minmax(0,1fr) auto auto;border-radius:0;padding:0;background:#1d1a26;color:#fff;box-shadow:none}
-.palco.cheia::before,.palco.cheia .moldura::after{display:none!important}.palco.palco.cheia .moldura{margin:0;padding:0;border-radius:0;min-height:0;background:none}.palco.palco.cheia :is(iframe,.fora,.espera){height:100%;aspect-ratio:auto;border-radius:0}
-.palco.palco.cheia .palco-pe{padding:6px 8px;justify-content:flex-end}
-.palco.palco.cheia .controle.usa{background:none;border:0;margin:0;padding:10px 20px}
+.palco.palco.cheia{position:fixed;inset:0;z-index:8;border-radius:0;padding:0;background:#1d1a26;color:#fff;box-shadow:none}
+.palco.cheia::before,.palco.cheia .moldura::after{display:none!important}.palco.palco.cheia .moldura{position:absolute;inset:0;margin:0;padding:0;border-radius:0;background:none}.palco.palco.cheia :is(iframe,.espera){height:100%;aspect-ratio:auto;border-radius:0}
+.palco.palco.cheia .palco-pe{position:absolute;top:6px;left:50%;transform:translateX(-50%);padding:0;gap:6px}
+.palco.palco.cheia .palco-pe button{min-height:0;width:40px;height:40px;padding:0;border:0;border-radius:50%;background:#1d1a26a6;color:#fff}.palco.cheia .palco-pe span{display:none}
+@media(orientation:landscape){.palco.palco.cheia.palco:has(.fora) .palco-pe{top:50%;left:6px;transform:translateY(-50%);flex-direction:column}}
+.palco.palco.cheia .controle.usa{position:absolute;inset:auto 0 0;background:none;border:0;margin:0;padding:0 24px 18px;pointer-events:none}.palco.cheia .controle>*,.palco.cheia .controle button{pointer-events:auto}.palco.cheia .cruz{pointer-events:none!important}.palco.cheia .controle{opacity:.8}
 @media(pointer:fine){.palco.palco.cheia .controle.usa{display:none}}
-@media(pointer:coarse) and (orientation:landscape){.palco.palco.cheia{grid-template-rows:minmax(0,1fr) auto}.palco.palco.cheia .controle.usa{position:absolute;inset:auto 0 60px;pointer-events:none}.palco.cheia .controle button{pointer-events:auto;opacity:.75}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}

@@ -1,9 +1,34 @@
 // Motor do Gameparty. Esta função é convertida em texto e roda DENTRO de um iframe
 // isolado (sandbox), junto com o código do jogo. Ela não enxerga nada desta página.
 function MOTOR(codigo) {
-  const W = 640, H = 400;
+  // W muda só nos jogos com o comentário "// tela larga", e só entre partidas. sx e sy são o que sobra
+  // da tela em volta da área do jogo; o fundo se estende até lá, para não haver faixas pretas.
+  const H = 400, larga = /^\s*\/\/ *tela larga/mi.test(codigo);
+  let W = 640, sx = 0, sy = 0, fundo = '#1d1a26';
   const tela = document.getElementById('tela'), x = tela.getContext('2d');
-  tela.width = W * 2; tela.height = H * 2;
+  function medir(podeMudar) {
+    const r = Math.max(0.2, innerWidth / innerHeight || 1.6);
+    if (podeMudar) window.LARGURA = W = larga ? Math.round(Math.max(640, Math.min(1100, H * r))) : 640;
+    const vl = Math.max(W, H * r), va = Math.max(H, W / r);
+    sx = vl - W < 4 ? 0 : (vl - W) / 2; sy = va - H < 4 ? 0 : (va - H) / 2;
+    const l = Math.round((W + sx * 2) * 2), a = Math.round((H + sy * 2) * 2);
+    if (tela.width !== l) tela.width = l;
+    if (tela.height !== a) tela.height = a;
+  }
+  const base = () => x.setTransform(2, 0, 0, 2, sx * 2, sy * 2);
+  // Um retângulo que cobre a tela de lado a lado (fundo, chão) continua até a borda de verdade.
+  function esticar(a, b, l, h) {
+    let c = a + l, d = b + h;
+    const deitado = a <= 0 && c >= W, empe = b <= 0 && d >= H;
+    if (deitado || empe) {
+      if (deitado && empe && x.globalAlpha === 1 && /^#/.test(x.fillStyle)) fundo = x.fillStyle;
+      if (sx) { if (a <= 0) a = -sx - 30; if (c >= W) c = W + sx + 30; }
+      if (sy) { if (b <= 0) b = -sy - 30; if (d >= H) d = H + sy + 30; }
+    }
+    return [a, b, c - a, d - b];
+  }
+  const encher = x.fillRect.bind(x);
+  x.fillRect = (a, b, l, h) => encher(...esticar(a, b, l, h));
   const avisar = m => parent.postMessage(Object.assign({ gp: 1 }, m), '*');
 
   let estado = 'pronto', placar = 0, fim = null, tempoFim = 0, ultimo = 0, tremor = 0, faiscas = [], audio;
@@ -28,8 +53,9 @@ function MOTOR(codigo) {
   addEventListener('blur', () => { presas.clear(); toque.ativo = false; });
   const mover = e => {
     const r = tela.getBoundingClientRect();
-    toque.x = (e.clientX - r.left) / r.width * W;
-    toque.y = (e.clientY - r.top) / r.height * H;
+    toque.x = (e.clientX - r.left) / r.width * (W + sx * 2) - sx;
+    toque.y = (e.clientY - r.top) / r.height * (H + sy * 2) - sy;
+    toque.x = Math.max(0, Math.min(W, toque.x)); toque.y = Math.max(0, Math.min(H, toque.y));
   };
   tela.addEventListener('pointerdown', e => { mover(e); if (!comecar()) { toque.ativo = true; toque.apertou = true; } });
   addEventListener('pointermove', mover);
@@ -66,7 +92,7 @@ function MOTOR(codigo) {
     limpar(cor) { x.fillStyle = cor || '#fff'; x.fillRect(-20, -20, W + 40, H + 40); },
     retangulo(a, b, l, h, cor, raio) {
       x.fillStyle = cor || '#000';
-      if (raio) { x.beginPath(); x.roundRect(a, b, l, h, raio); x.fill(); } else x.fillRect(a, b, l, h);
+      if (raio) { x.beginPath(); x.roundRect(...esticar(a, b, l, h), raio); x.fill(); } else x.fillRect(a, b, l, h);
     },
     circulo(a, b, r, cor) { x.fillStyle = cor || '#000'; x.beginPath(); x.arc(a, b, Math.max(0, r), 0, 7); x.fill(); },
     linha(a, b, c, d, cor, grossura) { x.strokeStyle = cor || '#000'; x.lineWidth = grossura || 2; x.lineCap = 'round'; x.beginPath(); x.moveTo(a, b); x.lineTo(c, d); x.stroke(); },
@@ -116,7 +142,7 @@ function MOTOR(codigo) {
   function erro(msg, linha) {
     if (estado === 'erro') return;
     estado = 'erro'; avisar({ t: 'erro', msg: String(msg), linha: linha || 0 });
-    x.setTransform(2, 0, 0, 2, 0, 0); API.limpar('#1d1a26');
+    base(); API.limpar('#1d1a26');
     API.texto('O jogo parou por causa de um erro', W / 2, H / 2 - 14, 22, '#fff', 'centro');
     API.texto(String(msg).slice(0, 70), W / 2, H / 2 + 18, 14, '#ff8fb1', 'centro');
   }
@@ -126,7 +152,7 @@ function MOTOR(codigo) {
     const antigo = console[k];
     console[k] = (...a) => { antigo(...a); avisar({ t: 'log', msg: a.map(v => { try { return typeof v === 'string' ? v : JSON.stringify(v); } catch (_) { return String(v); } }).join(' ').slice(0, 400) }); };
   }
-  function iniciarTudo() { placar = 0; fim = null; faiscas = []; tremor = 0; novas.clear(); presas.clear(); chamar('iniciar'); }
+  function iniciarTudo() { medir(true); placar = 0; fim = null; faiscas = []; tremor = 0; novas.clear(); presas.clear(); chamar('iniciar'); }
   // Devolve true quando a tecla/toque serviu para começar (e não deve chegar ao jogo).
   function comecar() {
     if (estado === 'jogando') return false;
@@ -135,11 +161,12 @@ function MOTOR(codigo) {
     avisar({ t: 'comecou' }); return true;
   }
   function desenharJogo() {
-    x.setTransform(2, 0, 0, 2, 0, 0); x.globalAlpha = 1;
+    base(); x.globalAlpha = 1;
+    if (sx || sy) { x.fillStyle = fundo; encher(-sx, -sy, W + sx * 2, H + sy * 2); }
     if (tremor > 0.5) x.translate((Math.random() - 0.5) * tremor, (Math.random() - 0.5) * tremor);
     chamar('desenhar');
     for (const f of faiscas) { x.globalAlpha = Math.max(0, f.t / 0.6); x.fillStyle = f.cor; x.fillRect(f.x - 3, f.y - 3, 6, 6); }
-    x.setTransform(2, 0, 0, 2, 0, 0); x.globalAlpha = 1;
+    base(); x.globalAlpha = 1;
   }
   function cartaz(titulo, sub) {
     x.fillStyle = 'rgba(29,26,38,.62)'; x.fillRect(0, 0, W, H);
@@ -151,7 +178,7 @@ function MOTOR(codigo) {
     try {
       if (estado !== 'erro') desenharJogo();
       const m = document.createElement('canvas'); m.width = 320; m.height = 200;
-      m.getContext('2d').drawImage(tela, 0, 0, 320, 200); dados = m.toDataURL('image/jpeg', 0.6);
+      m.getContext('2d').drawImage(tela, (sx + W / 2 - 320) * 2, sy * 2, 1280, 800, 0, 0, 320, 200); dados = m.toDataURL('image/jpeg', 0.6);
     } catch (_) { /* sem capa */ }
     avisar({ t: 'foto', dados });
   }
@@ -168,6 +195,9 @@ function MOTOR(codigo) {
     if (estado === 'fim') cartaz(fim.mensagem || (fim.ganhou ? 'Você ganhou!' : 'Fim de jogo'), (placar ? 'Pontos: ' + placar + '   ' : '') + 'Toque para jogar de novo');
   }
 
+  addEventListener('resize', () => { if (estado === 'pronto') iniciarTudo(); else { medir(false); if (estado === 'erro') { base(); x.fillStyle = '#1d1a26'; x.fillRect(0, 0, W, H); } } });
+  medir(true);
+
   const s = document.createElement('script'); s.textContent = codigo; document.body.append(s);
   if (estado !== 'erro') {
     if (typeof window.desenhar !== 'function') erro('Falta a função desenhar()');
@@ -181,7 +211,7 @@ function paginaDoJogo(codigo) {
   return '<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8">'
     + '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data: blob:; media-src data: blob:">'
     + '<style>html,body{margin:0;height:100%;background:#1d1a26;overflow:hidden}body{display:grid;place-items:center}'
-    + 'canvas{display:block;width:min(100vw,160vh);aspect-ratio:16/10;touch-action:none;user-select:none;-webkit-user-select:none}</style>'
+    + 'canvas{display:block;width:100vw;height:100vh;touch-action:none;user-select:none;-webkit-user-select:none}</style>'
     + '</head><body><canvas id="tela"></canvas><script>(' + MOTOR + ')(' + texto + ')</scr' + 'ipt></body></html>';
 }
 
@@ -191,8 +221,9 @@ const COMANDOS = [
     ['iniciar()', 'você escreve: prepara tudo; roda a cada nova partida'],
     ['atualizar(dt)', 'você escreve: roda a cada quadro; dt é o tempo em segundos'],
     ['desenhar()', 'você escreve: pinta a tela, sem mudar o jogo'],
-    ['LARGURA, ALTURA', 'tamanho da tela: 640 e 400']]],
+    ['LARGURA, ALTURA', 'tamanho da tela. ALTURA é sempre 400; LARGURA é 640, ou mais nos jogos com tela larga']]],
   ['Desenhar', [
+    ['// tela larga', 'este comentário na primeira linha faz LARGURA ir de 640 a 1100 e encher telas compridas. Use LARGURA nas contas, dentro das funções, no lugar de 640 ou 320'],
     ['limpar(cor)', 'pinta o fundo inteiro'],
     ['retangulo(x, y, l, a, cor, raio)', 'l é largura, a é altura; raio é opcional'],
     ['circulo(x, y, r, cor)', 'x e y são o centro'],

@@ -1,5 +1,6 @@
 // Modelo inicial para quem vai programar e os jogos da casa.
-const MODELO = `// Um ponto de partida: mova o quadrado e pegue as moedas.
+const MODELO = `// tela larga
+// Um ponto de partida: mova o quadrado e pegue as moedas.
 // Mude os números e aperte Rodar para ver o que acontece!
 
 let jogador, moeda, tempo;
@@ -43,10 +44,12 @@ function desenhar() {
 }
 `;
 
-// "fora" é um jogo com página própria: "site" é o caminho dele aqui no repositório; "claude", a página no claude.ai.
+// "fora" é um jogo com página própria: "site" é o caminho dele aqui no repositório; "copia", o que vai junto na página do claude.ai;
+// "claude", a página própria dele lá.
 const JOGOS_DA_CASA = [
-{ id: 'comila', title: 'Comila', desc: 'Macacos perdidos em uma floresta de bananas em 3D, e um gorila que não divide nada. Jogue com amigos ou treine com bots.', controls: 'No computador, WASD anda, o mouse gira a câmera e clique ataca. No celular, deite o aparelho: o lado esquerdo anda e o direito gira a câmera.', fora: { site: '../index.html', claude: 'https://claude.ai/artifact/63pbVSDnnmH7Thm6z3ZMt4' } },
-{ id: 'corrida', title: 'Corrida do balão', desc: 'O balãozinho fugiu da festa. Pule os cactos e pegue as estrelas.', controls: 'Espaço, seta para cima ou toque para pular. Dá para pular duas vezes.', code: `const CHAO = 330;
+{ id: 'comila', title: 'Comila', desc: 'Macacos perdidos em uma floresta de bananas em 3D, e um gorila que não divide nada. Jogue com amigos ou treine com bots.', controls: 'No computador, WASD anda, o mouse gira a câmera e clique ataca. No celular, deite o aparelho: o lado esquerdo anda e o direito gira a câmera.', fora: { site: '../index.html', copia: 'comila/index.html', claude: 'https://claude.ai/artifact/63pbVSDnnmH7Thm6z3ZMt4' } },
+{ id: 'corrida', title: 'Corrida do balão', desc: 'O balãozinho fugiu da festa. Pule os cactos e pegue as estrelas.', controls: 'Espaço, seta para cima ou toque para pular. Dá para pular duas vezes.', code: `// tela larga
+const CHAO = 330;
 let j, cactos, estrelas, vel, prox, proxEstrela, tempo;
 
 function iniciar() {
@@ -109,17 +112,17 @@ function estrela(x, y, r, cor) {
 
 function desenhar() {
   limpar('#ffb487');
-  circulo(500, 170, 70, '#ffe3b8');
-  for (let i = -1; i < 5; i++) {
+  circulo(LARGURA - 140, 170, 70, '#ffe3b8');
+  for (let i = -1; i * 220 < LARGURA + 220; i++) {
     const x = i * 220 - (tempo * 30) % 220;
     poligono([[x, CHAO], [x + 60, 230], [x + 150, 220], [x + 230, CHAO]], '#e98a6c');
   }
-  for (let i = -1; i < 6; i++) {
+  for (let i = -1; i * 160 < LARGURA + 160; i++) {
     const x = i * 160 - (tempo * 70) % 160;
     poligono([[x, CHAO], [x + 80, 282], [x + 170, CHAO]], '#cf6350');
   }
   retangulo(0, CHAO, LARGURA, 80, '#8d3a3f');
-  for (let i = 0; i < 14; i++) retangulo((i * 54 - tempo * vel % 54), CHAO + 18, 26, 5, '#a9504e', 2);
+  for (let i = 0; i * 54 < LARGURA + 108; i++) retangulo((i * 54 - tempo * vel % 54), CHAO + 18, 26, 5, '#a9504e', 2);
 
   for (const c of cactos) {
     retangulo(c.x + 5, c.y, 14, c.a, '#1f7a52', 7);
@@ -140,10 +143,12 @@ function desenhar() {
   texto(pontos(), 20, 32, 32, '#7a2a2c');
 }
 ` },
-{ id: 'cobrinha', title: 'Cobrinha do brigadeiro', desc: 'Coma os brigadeiros, cresça e não morda o próprio rabo.', controls: 'Setas ou WASD. No celular, use os botões ou toque no lado para onde quer ir.', code: `const T = 32, COLS = 20, LINS = 12, TOPO = 16;
-let cobra, dir, fila, doce, relogio;
+{ id: 'cobrinha', title: 'Cobrinha do brigadeiro', desc: 'Coma os brigadeiros, cresça e não morda o próprio rabo.', controls: 'Setas ou WASD. No celular, use os botões ou toque no lado para onde quer ir.', code: `// tela larga
+const T = 32, LINS = 12, TOPO = 16;
+let COLS, cobra, dir, fila, doce, relogio;
 
 function iniciar() {
+  COLS = Math.floor(LARGURA / T);
   cobra = [{ x: 6, y: 6 }, { x: 5, y: 6 }, { x: 4, y: 6 }];
   dir = { x: 1, y: 0 };
   fila = [];
@@ -218,7 +223,8 @@ function desenhar() {
   texto(pontos(), LARGURA - 16, 30, 30, '#b8385f', 'direita');
 }
 ` },
-{ id: 'baloes', title: 'Estoura balão', desc: 'Trinta segundos para estourar tudo. Cuidado com os balões de tinta.', controls: 'Clique ou toque nos balões. Os azuis com gota tiram pontos.', code: `const CORES = ['#e8402a', '#ffb300', '#2fa84f', '#ff6f9f', '#ff8a1f'];
+{ id: 'baloes', title: 'Estoura balão', desc: 'Trinta segundos para estourar tudo. Cuidado com os balões de tinta.', controls: 'Clique ou toque nos balões. Os azuis com gota tiram pontos.', code: `// tela larga
+const CORES = ['#e8402a', '#ffb300', '#2fa84f', '#ff6f9f', '#ff8a1f'];
 let baloes, prox, tempo, combo, avisos;
 
 function iniciar() {
@@ -272,14 +278,14 @@ function atualizar(dt) {
 
 function desenhar() {
   limpar('#8ed6ee');
-  for (const n of [[110, 90, 1], [420, 60, 1.3], [560, 190, 0.8], [250, 230, 0.9]]) {
+  for (const n of [[110, 90, 1], [420, 60, 1.3], [560, 190, 0.8], [250, 230, 0.9], [740, 110, 1.1], [900, 210, 0.9], [1050, 70, 1.2]]) {
     circulo(n[0], n[1], 26 * n[2], '#d3f1fa');
     circulo(n[0] + 30 * n[2], n[1] + 6, 20 * n[2], '#d3f1fa');
     circulo(n[0] - 28 * n[2], n[1] + 8, 18 * n[2], '#d3f1fa');
   }
-  for (let i = 0; i < 9; i++) {
+  for (let i = 0; i * 74 < LARGURA + 8; i++) {
     const a = 40 + (i * 37) % 60;
-    retangulo(i * 74 - 8, ALTURA - a, 66, a, '#5fb6d6');
+    retangulo(i * 74 - 8, ALTURA - a, 66, a + 900, '#5fb6d6');
     for (let k = 0; k < 2; k++) retangulo(i * 74 + 8 + k * 24, ALTURA - a + 12, 12, 14, '#ffe9a6');
   }
 
@@ -303,13 +309,14 @@ function desenhar() {
   if (combo >= 5) texto('Sequência de ' + combo, LARGURA / 2, 30, 20, '#0f4a63', 'centro');
 }
 ` },
-{ id: 'doces', title: 'Chuva de doces', desc: 'A piñata abriu! Pegue os doces com a cesta e fuja das pimentas.', controls: 'Setas, mouse ou dedo para mover a cesta.', code: `let cesta, coisas, prox, vidas, tempo, alvo, ultimoX;
+{ id: 'doces', title: 'Chuva de doces', desc: 'A piñata abriu! Pegue os doces com a cesta e fuja das pimentas.', controls: 'Setas, mouse ou dedo para mover a cesta.', code: `// tela larga
+let cesta, coisas, prox, vidas, tempo, alvo, ultimoX;
 const BALA = ['.V....V.', 'VVRRRRVV', '.VRBRRV.', '.VRRRRV.', 'VVRRRRVV', '.V....V.'];
 const PIRULITO = ['.AAAA.', 'ALLLLA', 'ALAALA', 'ALLALA', '.AAAA.', '..BB..', '..BB..', '..BB..'];
 const PIMENTA = ['...GG...', '..GVV...', '..VVVV..', '..VBVV..', '...VVV..', '...VVV..', '....VV..', '.....V..'];
 
 function iniciar() {
-  cesta = { x: 270, y: 338, l: 100, a: 44 };
+  cesta = { x: LARGURA / 2 - 50, y: 338, l: 100, a: 44 };
   coisas = []; prox = 0.5; vidas = 3; tempo = 0;
   alvo = null; ultimoX = toque.x;
 }
@@ -348,13 +355,14 @@ function perder() {
 }
 
 function desenhar() {
+  const m = LARGURA / 2;
   limpar('#14746f');
   for (let i = 0; i < 12; i++) {
     const g = i * Math.PI / 6 + tempo * 0.05;
-    poligono([[320, 40], [320 + Math.cos(g) * 700, 40 + Math.sin(g) * 700], [320 + Math.cos(g + 0.26) * 700, 40 + Math.sin(g + 0.26) * 700]], '#17807a');
+    poligono([[m, 40], [m + Math.cos(g) * 1200, 40 + Math.sin(g) * 1200], [m + Math.cos(g + 0.26) * 1200, 40 + Math.sin(g + 0.26) * 1200]], '#17807a');
   }
   linha(-10, 14, LARGURA + 10, 14, '#ffffff', 2);
-  for (let i = 0; i < 17; i++) {
+  for (let i = 0; i * 40 < LARGURA + 40; i++) {
     const x = i * 40, cor = ['#ffd23f', '#ff6f9f', '#ffffff', '#ff8a1f'][i % 4];
     poligono([[x, 14], [x + 32, 14], [x + 32, 48], [x + 16, 38], [x, 48]], cor);
   }
@@ -375,11 +383,12 @@ function desenhar() {
   }
 }
 ` },
-{ id: 'bolo', title: 'Quebra-bolo', desc: 'Derrube o bolo inteiro, camada por camada, com uma cereja.', controls: 'Setas, mouse ou dedo para mover a bandeja. Espaço ou toque solta a cereja.', code: `const CAMADAS = ['#fff4e2', '#ff8fb1', '#fff4e2', '#7a4526', '#ffd23f'];
+{ id: 'bolo', title: 'Quebra-bolo', desc: 'Derrube o bolo inteiro, camada por camada, com uma cereja.', controls: 'Setas, mouse ou dedo para mover a bandeja. Espaço ou toque solta a cereja.', code: `// tela larga
+const CAMADAS = ['#fff4e2', '#ff8fb1', '#fff4e2', '#7a4526', '#ffd23f'];
 let base, bola, blocos, vidas, presa, mouseX;
 
 function iniciar() {
-  base = { x: 260, y: 364, l: 120, a: 14 };
+  base = { x: LARGURA / 2 - 60, y: 364, l: 120, a: 14 };
   vidas = 3; mouseX = toque.x;
   montar(); prender();
 }
