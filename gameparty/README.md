@@ -7,7 +7,29 @@ Plataforma para criar jogos 2D, com o Claude ou programando, e jogar os dos outr
 - `jogos.js`, `capas/`: modelo inicial e os jogos da casa
 - `codemirror/`: editor de código (CodeMirror 5.65.16, licença MIT)
 
-Publicado no claude.ai, usa as capacidades `db`, `user` e `sample` da página: catálogo
-compartilhado, recordes e pedidos ao Claude na conta de quem está usando. Aberto em outro lugar
-(por exemplo, GitHub Pages), funciona sem elas: os jogos ficam no navegador e passam de uma
-pessoa para outra com "Copiar código do jogo".
+- `config.js`, `nuvem.js`, `firestore.rules`: banco de dados do site público (Firebase)
+
+O Gameparty roda em dois lugares, cada um com o seu catálogo:
+
+| | Página no claude.ai | Site (GitHub Pages) |
+|---|---|---|
+| Quem publica | dono e convidados como Editor | qualquer pessoa, sem convite nem cadastro |
+| Claude | responde dentro da página | copiar o pedido e colar a resposta |
+
+Sem `config.js` preenchido, o site guarda os jogos só no navegador de cada um.
+
+## Ligar a publicação aberta
+
+1. Em https://console.firebase.google.com crie um projeto (o plano grátis, Spark, serve).
+2. Em **Authentication**, ative o método **Anônimo**. Em **Settings > Authorized domains**, adicione o domínio do site.
+3. Em **Firestore Database**, crie o banco `(default)` no modo de produção. Na aba **Regras**, cole
+   todo o conteúdo de `firestore.rules` e publique.
+4. Em **Configurações do projeto**, adicione um app da Web e copie `projectId` e `apiKey` para
+   `projeto` e `chave` em `config.js`. Eles podem ficar públicos; a proteção vem das regras.
+
+## Tirar jogos impróprios
+
+Como qualquer um publica, alguém precisa cuidar da festa. Abra o site, veja em **Meus jogos** o
+"Seu número nesta festa" e, no Firestore, crie a coleção `donos` com um documento cujo ID é esse
+número. O botão **Tirar da festa** passa a aparecer nos jogos dos outros. O número vale para aquele
+navegador: limpar os dados do site cria outro.

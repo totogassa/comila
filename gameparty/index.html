@@ -15,6 +15,7 @@
   <nav>
     <a href="#inicio" data-nav="inicio">Jogar</a>
     <a href="#meus-jogos" data-nav="meus-jogos">Meus jogos</a>
+    <button id="btn-config">Configurações</button>
     <button id="btn-novo" class="cheio">Criar jogo</button>
   </nav>
 </header>
@@ -74,6 +75,7 @@
 <main id="v-meus" class="faixa" hidden>
   <div class="titulo-lista"><h1>Meus jogos</h1><button id="btn-importar">Abrir código de jogo</button></div>
   <div id="meus" class="grade"></div>
+  <p id="numero" class="miudo"></p>
 </main>
 
 <main id="v-jogo" class="faixa" hidden></main>
@@ -99,6 +101,7 @@
             <button type="button" id="p-parar" hidden>Parar</button>
             <button type="button" id="p-desfazer" hidden>Desfazer mudança</button>
             <button type="button" id="p-copiar" hidden>Copiar pedido</button>
+            <button type="button" id="p-colar" hidden>Colar resposta</button>
           </div>
         </form>
       </div>
@@ -123,6 +126,8 @@
 <script src="codemirror/matchbrackets.js"></script>
 <script src="motor.js"></script>
 <script src="jogos.js"></script>
+<script src="config.js"></script>
+<script src="nuvem.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

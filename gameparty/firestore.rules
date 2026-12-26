@@ -1,0 +1,39 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+    function eu(uid) { return request.auth != null && request.auth.uid == uid; }
+    // Quem tem um documento em "donos" pode tirar qualquer jogo da festa.
+    function dono() { return request.auth != null && exists(/databases/$(db)/documents/donos/$(request.auth.uid)); }
+    function curto(v, n) { return v is string && v.size() <= n; }
+
+    match /donos/{uid} {
+      allow get: if eu(uid);
+    }
+    match /games/{uid} {
+      allow read: if true;
+      allow create, update: if (eu(uid) || dono())
+        && request.resource.data.keys().hasOnly(['nick', 'items'])
+        && curto(request.resource.data.nick, 24)
+        && request.resource.data.items is list && request.resource.data.items.size() <= 40;
+      allow delete: if eu(uid) || dono();
+
+      match /code/{jogo} {
+        allow read: if true;
+        allow create, update: if eu(uid)
+          && request.resource.data.keys().hasOnly(['code'])
+          && curto(request.resource.data.code, 200000);
+        allow delete: if eu(uid) || dono();
+      }
+    }
+    match /play/{uid} {
+      allow read: if true;
+      allow create, update: if eu(uid)
+        && request.resource.data.keys().hasOnly(['nick', 'likes', 'best', 'plays'])
+        && curto(request.resource.data.nick, 24)
+        && request.resource.data.likes is map && request.resource.data.likes.size() <= 2000
+        && request.resource.data.best is map && request.resource.data.best.size() <= 2000
+        && request.resource.data.plays is map && request.resource.data.plays.size() <= 2000;
+      allow delete: if eu(uid) || dono();
+    }
+  }
+}

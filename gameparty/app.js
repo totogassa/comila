@@ -26,6 +26,8 @@ const fechar = () => $('dlg').close();
 // Compartilhado: games/<autor> guarda a vitrine; games/<autor>/code/<jogo> guarda o código;
 // play/<pessoa> guarda curtidas, partidas e recordes. Rascunhos: neste navegador e em data/users/<eu>.
 let db = null, eu = null, dono = false, podeGravar = true, nuvemPronta = false;
+const noClaude = !!window.claude?.use, temNuvem = !noClaude && !!(GAMEPARTY_NUVEM.projeto && GAMEPARTY_NUVEM.chave);
+let conectando = noClaude || temNuvem;
 let estantes = {}, partidas = {};
 let rascunhos = lembrar('rascunhos', {});
 let apelido = lembrar('apelido', '');
@@ -73,24 +75,32 @@ function gravarPartida(mudanca) {
 }
 
 async function conectar() {
-  const usar = window.claude?.use;
-  if (!usar) return avisoDb('Você está vendo a versão sem servidor: os jogos que criar ficam neste navegador. Para passar um jogo adiante, use Copiar código do jogo.');
-  const user = await usar('user').catch(() => null);
-  db = await usar('db').catch(() => null);
-  if (!db) return avisoDb('Entre na sua conta Claude para ver os jogos publicados e publicar os seus.');
-  eu = await user?.id?.() ?? null;
-  dono = await user?.isOwner?.() ?? false;
-  if (!eu || await user?.can?.('data.write') === false) podeGravar = false;
+  if (noClaude) {
+    const usar = window.claude.use;
+    const user = await usar('user').catch(() => null);
+    db = await usar('db').catch(() => null);
+    if (!db) { conectando = false; return avisoDb('Entre na sua conta Claude para ver os jogos publicados e publicar os seus.'); }
+    eu = await user?.id?.() ?? null;
+    dono = await user?.isOwner?.() ?? false;
+    if (!eu || await user?.can?.('data.write') === false) podeGravar = false;
+  } else if (temNuvem) {
+    ({ db, eu } = await abrirNuvem(GAMEPARTY_NUVEM));
+    if (!eu) podeGravar = false;
+    else {
+      db.doc('donos/' + eu).get().then(s => { dono = s.exists; }).catch(() => {});
+      $('numero').textContent = 'Seu número nesta festa: ' + eu;
+    }
+  } else return avisoDb('Você está vendo a versão sem servidor: os jogos que criar ficam neste navegador. Para passar um jogo adiante, use Copiar código do jogo.');
   const espera = setTimeout(() => avisoDb('Os jogos publicados estão demorando para carregar. Os da casa já funcionam.'), 10000);
-  const falhou = () => { clearTimeout(espera); avisoDb('Não deu para carregar os jogos publicados agora. Os da casa continuam funcionando.'); };
+  const falhou = () => { clearTimeout(espera); conectando = false; avisoDb('Não deu para carregar os jogos publicados agora. Os da casa continuam funcionando.'); };
   const ouvir = (nome, guardarEm) => db.collection(nome).onSnapshot(s => {
     const o = {}; s.docs.forEach(d => { o[d.id] = d.data() || {}; }); guardarEm(o);
-    if (nome === 'games' && !s.metadata.fromCache) { clearTimeout(espera); avisoDb(''); nuvemPronta = true; }
+    if (nome === 'games' && !s.metadata.fromCache) { clearTimeout(espera); avisoDb(''); nuvemPronta = true; conectando = false; }
     atualizarListas();
   }, falhou);
   ouvir('games', o => { estantes = o; if (eu && !apelido && o[eu]?.nick) apelido = txt(o[eu].nick, 24); });
   ouvir('play', o => { partidas = o; });
-  if (eu && podeGravar) try {
+  if (noClaude && eu && podeGravar) try {
     const s = await db.collection('data/users/' + eu).get();
     s.docs.forEach(d => { const r = d.data(); if (typeof r?.code === 'string' && (r.at || 0) > (rascunhos[d.id]?.at || 0) && atual?.id !== d.id) rascunhos[d.id] = { ...r, id: d.id }; });
     guardar('rascunhos', rascunhos); atualizarListas();
@@ -142,6 +152,23 @@ function criarPalco(alvo, ouvintes = {}) {
   return p;
 }
 
+// ---------- configurações ----------
+// O videogame é só a aparência em volta do jogo; cada pessoa escolhe o seu neste navegador.
+const TELA = '<rect x="X" y="Y" width="W" height="H" rx="3" fill="#ffb487"/>';
+const tela = (x, y, w, h) => TELA.replace('X', x).replace('Y', y).replace('W', w).replace('H', h);
+const VIDEOGAMES = {
+  normal: ['Normal', `<svg viewBox="0 0 96 72">${tela(4, 8, 88, 55)}</svg>`],
+  portatil: ['Portátil', `<svg viewBox="0 0 96 72"><path d="M24 2h48a5 5 0 0 1 5 5v50a13 13 0 0 1-13 13H24a5 5 0 0 1-5-5V7a5 5 0 0 1 5-5Z" fill="#1f3fd6"/>${tela(25, 8, 46, 29)}<path d="M32 44h6v6h6v6h-6v6h-6v-6h-6v-6h6Z" fill="#fff"/><circle cx="62" cy="53" r="7" fill="#e8402a"/></svg>`],
+  fliperama: ['Fliperama', `<svg viewBox="0 0 96 72"><path d="M22 72V16l6-14h40l6 14v56Z" fill="#1f3fd6"/><path d="M29 4h38l3 9H26Z" fill="#ffd23f"/>${tela(28, 17, 40, 25)}<path d="M16 54l8-8h48l8 8v5H16Z" fill="#ff8fb1"/><circle cx="36" cy="50" r="3" fill="#e8402a"/><circle cx="60" cy="51" r="3" fill="#ffd23f"/></svg>`],
+  tv: ['TV antiga', `<svg viewBox="0 0 96 72"><path d="M34 2l14 12L62 2" fill="none" stroke="#8b8794" stroke-width="3"/><rect x="8" y="13" width="80" height="52" rx="9" fill="#7a4526"/><path d="M20 65h8v6h-8zM68 65h8v6h-8z" fill="#4f2a14"/>${tela(15, 19, 53, 39)}<circle cx="78" cy="28" r="4" fill="#ffd23f"/><circle cx="78" cy="41" r="4" fill="#ffd23f"/></svg>`]
+};
+function usarVideogame(v) { document.documentElement.dataset.video = Object.hasOwn(VIDEOGAMES, v) ? v : 'normal'; }
+usarVideogame(lembrar('videogame', 'normal'));
+$('btn-config').onclick = () => {
+  dialogo(`<h2>Configurações</h2><fieldset class="escolhas"><legend>Videogame</legend>${Object.entries(VIDEOGAMES).map(([v, [n, d]]) => `<label><input type="radio" name="video" value="${v}"${document.documentElement.dataset.video === v ? ' checked' : ''}>${d}<span>${n}</span></label>`).join('')}</fieldset><p class="miudo">Muda a aparência em volta de todos os jogos, só para você.</p><div class="linha"><button class="cheio">Pronto</button></div>`);
+  $('dlg-corpo').querySelector('.escolhas').onchange = e => { usarVideogame(e.target.value); guardar('videogame', e.target.value); };
+};
+
 // ---------- listas ----------
 const fotoHtml = g => `<span class="foto">${g.cover ? `<img src="${esc(g.cover)}" alt="" loading="lazy">` : `<b>${esc(g.title || 'Sem nome')}</b>`}</span>`;
 const trocar = (el, html) => { if (el._html !== html) { el._html = html; el.innerHTML = html; } };
@@ -182,7 +209,7 @@ $('meus').onclick = async e => {
     dialogo(`<h2>Apagar ${esc(r.title || 'este jogo')}?</h2><p>${publicado ? 'Ele também sai da festa e ninguém mais poderá jogar.' : 'O código será perdido.'}</p><div class="linha"><button class="cheio" value="ok">Apagar jogo</button><button value="cancelar">Cancelar</button></div>`, async () => {
       try {
         if (publicado) await despublicar(eu, r.id);
-        if (db && eu && podeGravar) await db.doc(`data/users/${eu}/${r.id}`).delete();
+        if (noClaude && db && eu && podeGravar) await db.doc(`data/users/${eu}/${r.id}`).delete();
         delete rascunhos[r.id]; guardar('rascunhos', rascunhos);
         if (atual?.id === r.id) atual = null;
         fechar(); atualizarListas(); recado('Jogo apagado.');
@@ -220,7 +247,7 @@ async function abrirJogo(id) {
   const g = catalogo().find(g => g.id === id);
   if (!g) {
     jogo = { id, procurando: true };
-    $('v-jogo').innerHTML = `<div class="vazio"><h1>${db && !nuvemPronta || (window.claude && !db) ? 'Procurando o jogo' : 'Este jogo não está na festa'}</h1><p>Ele pode ter sido retirado pelo autor.</p><a href="#inicio">Ver todos os jogos</a></div>`;
+    $('v-jogo').innerHTML = `<div class="vazio"><h1>${conectando ? 'Procurando o jogo' : 'Este jogo não está na festa'}</h1><p>Ele pode ter sido retirado pelo autor.</p><a href="#inicio">Ver todos os jogos</a></div>`;
     return;
   }
   jogo = g;
@@ -247,7 +274,7 @@ async function abrirJogo(id) {
       abrirRascunho(id);
     } catch (_) { recado('Não deu para copiar o jogo agora.'); }
   };
-  $('j-link').onclick = () => window.claude
+  $('j-link').onclick = () => noClaude
     ? dialogo('<h2>Convidar alguém</h2><p>Use o botão Compartilhar do Claude, no alto da página, e copie o link com este jogo aberto. Ele abre direto aqui.</p><div class="linha"><button class="cheio">Entendi</button></div>')
     : copiar(location.href, 'Link copiado.');
   if ($('j-tirar')) $('j-tirar').onclick = () => dialogo(`<h2>Tirar ${esc(g.title)} da festa?</h2><p>O jogo deixa de aparecer para todos.</p><div class="linha"><button class="cheio" value="ok">Tirar da festa</button><button value="cancelar">Cancelar</button></div>`, async () => {
@@ -292,7 +319,7 @@ function salvarRascunho(r) {
   r.at = Date.now(); rascunhos[r.id] = r;
   const ok = guardar('rascunhos', rascunhos);
   $('e-salvo').textContent = ok ? 'Salvo' : 'Sem espaço para salvar neste navegador';
-  if (db && eu && podeGravar) { clearTimeout(tNuvem); tNuvem = setTimeout(() => db.doc(`data/users/${eu}/${r.id}`).set(JSON.parse(JSON.stringify(r))).catch(() => {}), 2500); }
+  if (noClaude && db && eu && podeGravar) { clearTimeout(tNuvem); tNuvem = setTimeout(() => db.doc(`data/users/${eu}/${r.id}`).set(JSON.parse(JSON.stringify(r))).catch(() => {}), 2500); }
 }
 function salvarJa() { clearTimeout(tSalvar); if (!atual || pedindo) return; atual.code = lerCodigo(); atual.title = $('e-titulo').value.trim(); salvarRascunho(atual); }
 function mudou() { if (!atual) return; $('e-salvo').textContent = 'Salvando'; clearTimeout(tSalvar); tSalvar = setTimeout(salvarJa, 500); }
@@ -414,6 +441,21 @@ function mostrarConversa(andamento) {
   editor?.setOption('readOnly', !!pedindo); $('editor').readOnly = !!pedindo;
 }
 const falar = (q, t) => { atual.chat = [...(atual.chat || []), { q, t: t.slice(0, 4000) }].slice(-30); };
+function aplicar(r, novo, eraNovo) {
+  r.code = novo.code; r.novo = false;
+  if (!r.title || eraNovo) r.title = novo.title || r.title;
+  r.desc = novo.desc || r.desc; r.controls = novo.controls || r.controls;
+}
+$('p-colar').onclick = () => dialogo('<h2>Colar resposta do Claude</h2><label>Cole a resposta inteira<textarea id="d-resposta" rows="8"></textarea></label><p id="d-erro" role="alert"></p><div class="linha"><button class="cheio" value="ok">Montar o jogo</button><button value="cancelar">Cancelar</button></div>', () => {
+  const t = $('d-resposta').value, p = lerResposta(t);
+  // Quem copia só o bloco de código também consegue.
+  if (!p.code && /function\s+desenhar\s*\(/.test(t)) Object.assign(p, { code: t, fechado: true });
+  if (!p.code.trim() || !p.fechado) { $('d-erro').textContent = 'Não achei o código completo. Copie a resposta inteira do Claude.'; return; }
+  desfazer.push({ code: lerCodigo(), title: $('e-titulo').value.trim(), desc: atual.desc, controls: atual.controls, novo: atual.novo });
+  aplicar(atual, p, atual.novo); falar('claude', p.fala || 'Jogo montado.');
+  porCodigo(atual.code); $('e-titulo').value = atual.title; $('pedido').value = '';
+  fechar(); mostrarConversa(); rodar();
+});
 async function pedir(texto) {
   texto = texto.trim(); if (!texto || pedindo || !atual) return;
   clearTimeout(tSalvar);
@@ -426,7 +468,7 @@ async function pedir(texto) {
   const aqui = () => atual === r && pedindo === ctl;
   let fala, novo = null;
   try {
-    const sample = window.claude?.use ? await window.claude.use('sample').catch(() => null) : null;
+    const sample = noClaude ? await window.claude.use('sample').catch(() => null) : null;
     if (!sample) throw { code: 'sem_claude' };
     const { text, truncated } = await sample(prompt, { cache: false, signal: ctl.signal, onText({ text }) {
       if (!aqui()) return;
@@ -439,19 +481,14 @@ async function pedir(texto) {
     else { novo = p; fala = p.fala || 'Pronto! Aperte para jogar.'; }
   } catch (e) {
     fala = e?.code === 'cancelled' ? 'Parei. O jogo ficou como estava.'
-      : e?.code === 'sem_claude' ? 'O Claude só responde quando o Gameparty está aberto no claude.ai. Você pode tocar em Copiar pedido, colar em uma conversa com o Claude e trazer o código para a aba Código.'
+      : e?.code === 'sem_claude' ? 'Neste site eu não respondo direto. Toque em Copiar pedido, cole em uma conversa em claude.ai, copie a resposta inteira e toque em Colar resposta.'
       : FALHAS[e?.code] || 'A conexão com o Claude caiu. O jogo ficou como estava; tente de novo.';
-    if (aqui()) { if (e?.code === 'sem_claude') { $('p-copiar').hidden = false; $('p-copiar').onclick = () => copiar(prompt, 'Pedido copiado.'); } if (e?.code !== 'cancelled' || !$('pedido').value) $('pedido').value = texto; }
+    if (aqui()) { if (e?.code === 'sem_claude') { $('p-copiar').hidden = $('p-colar').hidden = false; $('p-copiar').onclick = () => copiar(prompt, 'Pedido copiado.'); } if (e?.code !== 'cancelled' || !$('pedido').value) $('pedido').value = texto; }
   }
   const visivel = aqui();
   if (pedindo === ctl) pedindo = null;
   if (!rascunhos[r.id]) return;
-  if (novo) {
-    if (visivel) desfazer.push(antes);
-    r.code = novo.code; r.novo = false;
-    if (!r.title || antes.novo) r.title = novo.title || r.title;
-    r.desc = novo.desc || r.desc; r.controls = novo.controls || r.controls;
-  }
+  if (novo) { if (visivel) desfazer.push(antes); aplicar(r, novo, antes.novo); }
   r.chat = [...r.chat, { q: 'claude', t: fala }].slice(-30);
   if (visivel) { porCodigo(r.code); $('e-titulo').value = r.title; }
   salvarRascunho(r);
@@ -475,7 +512,7 @@ $('e-publicar').onclick = async () => {
   if (!capa && !r.cover) return recado('Rode o jogo primeiro: a imagem dele vira a capa.');
   if (capa) r.cover = capa;
   salvarRascunho(r);
-  if (!db || !eu || !podeGravar) return dialogo(`<h2>Mandar o jogo</h2><p>${db ? 'Sua conta pode jogar aqui, mas só quem o dono da página convidou como editor publica.' : 'Aqui não há conexão com a festa para publicar.'} Copie o código do jogo e mande para um amigo ou para o dono da página: ele abre em Meus jogos e pode publicar.</p><div class="linha"><button class="cheio" value="ok">Copiar código do jogo</button><button value="cancelar">Fechar</button></div>`, () => { fechar(); copiarJogo(r); });
+  if (!db || !eu || !podeGravar) return dialogo(`<h2>Mandar o jogo</h2><p>${db && noClaude ? 'Sua conta pode jogar aqui, mas só quem o dono da página convidou como editor publica.' : 'Aqui não há conexão com a festa para publicar.'} Copie o código do jogo e mande para um amigo ou para o dono da página: ele abre em Meus jogos e pode publicar.</p><div class="linha"><button class="cheio" value="ok">Copiar código do jogo</button><button value="cancelar">Fechar</button></div>`, () => { fechar(); copiarJogo(r); });
   const ja = (estantes[eu]?.items || []).some(g => g.id === r.id);
   dialogo(`<h2>${ja ? 'Atualizar o jogo' : 'Publicar na festa'}</h2><span class="foto"><img src="${esc(r.cover)}" alt="Capa do jogo"></span>
     <label>Nome do jogo<input id="d-titulo" maxlength="60" required value="${esc(r.title)}"></label>
