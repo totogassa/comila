@@ -53,6 +53,7 @@
 
   // ---- Sessão
   let G = S.newGame(), net = null, myId = '', code = '', solo = false, hosting = false, stale = 0, lastS = null, lone = 0, pubT = 0, seenEv = 0, paid = '', topE = 0, gone = {}, aseq = 0, lcd = 0, joinedAt = 0;
+  const site = !window.claude && window.ComilaNet; // fora do Claude, a sala vem de online.js
   let room = null, busy = false, guest = false, aloneT = 0; // guest: entrou digitando um código; aloneT: há quanto tempo está sem ninguém na sala
   const names = new Map();
   const nameOf = id => /^b\d+$/.test(id) ? S.BOTS[+id.slice(1) % 10] : names.get(id) || 'Macaco';
@@ -71,8 +72,13 @@
   }
   async function online(c, typed = false) {
     if (!room || busy) return; busy = true; $('net').textContent = 'Entrando na sala…';
-    try { const r = await room.join('sala-' + c.toLowerCase()); enter(r, c, false); guest = typed; aloneT = 0; $('net').textContent = 'Modo online pronto.'; }
-    catch (e) { if (e && ['not_permitted', 'not_granted', 'revoked', 'capability_disabled', 'capability_removed'].includes(e.code)) offline(); else $('net').textContent = 'Não deu para entrar na sala. Tente de novo em alguns segundos.'; }
+    try { const r = await room.join('sala-' + c.toLowerCase(), ...(site ? [!typed] : []));
+      if (typed && r.found) { // no site, só entra quando acha alguém
+        $('net').textContent = `Procurando a sala ${c}…`; const f = await r.found(20000);
+        if (f !== true) { r.leave().catch(() => {}); $('net').textContent = f ? 'Achei a sala, mas a internet de vocês não deixou conectar. Tentem os dois no Wi-Fi, ou um roteando para o outro.' : `Não achei ninguém na sala ${c}. Confira o código e se seu amigo está com o jogo aberto na tela.`; busy = false; return; }
+      }
+      enter(r, c, false); guest = typed; aloneT = 0; $('net').textContent = 'Modo online pronto.'; }
+    catch (e) { if (e && !site && ['not_permitted', 'not_granted', 'revoked', 'capability_disabled', 'capability_removed'].includes(e.code)) offline(); else $('net').textContent = 'Não deu para entrar na sala. Tente de novo em alguns segundos.'; }
     busy = false;
   }
   function leave() { shutBox(); if (net) { const n = net; if (!solo) n.presence({ s: null, bg: 1 }).catch(() => {}); n.leave().catch(() => {}); } net = null; code = ''; show('home'); }
@@ -464,7 +470,7 @@ set('score', !m ? '' : g ? `Você ganhou ${num(m.$)} moedas` : `Você comeu ${nu
   const eat = d => { if (!hosting) return; G.bt = me.et = clamp(G.bt + d, 0, S.EAT.length - 1); save(); pubT = 0; shop(); }; $('em').onclick = () => eat(-1); $('ep').onclick = () => eat(1);
   const dur = d => { if (!hosting) return; G.du = me.du = clamp(G.du + d, 0, S.DUR.length - 1); save(); pubT = 0; shop(); }; $('dm').onclick = () => dur(-1); $('dp').onclick = () => dur(1);
   $('start').onclick = () => send({ go: G.r + 1 }); $('leave').onclick = leave; $('quit').onclick = leave;
-  $('copy').onclick = () => navigator.clipboard.writeText(code).then(() => toast('Código copiado'), () => toast('Anote o código: ' + code));
+  $('copy').onclick = () => navigator.clipboard.writeText(site ? `${location.origin}${location.pathname}?sala=${code}` : code).then(() => toast(site ? 'Link da sala copiado. Mande para seu amigo!' : 'Código copiado'), () => toast('Anote o código: ' + code));
   function mute() { me.mute = !me.mute; save(); muteL(); mvolL(); wake(); }
   const muteL = () => { $('mute').textContent = me.mute ? 'Sem som' : 'Som'; const l = me.mute ? 'Ligar som' : 'Desligar som'; $('muteH').textContent = l; $('muteL').textContent = $('muteS').textContent = me.mute ? 'Sem som' : 'Som'; $('muteS').setAttribute('aria-label', l); $('muteL').setAttribute('aria-label', l); }; $('mute').onclick = $('muteH').onclick = $('muteL').onclick = $('muteS').onclick = mute; muteL();
 
@@ -490,14 +496,16 @@ set('score', !m ? '' : g ? `Você ganhou ${num(m.$)} moedas` : `Você comeu ${nu
   const PANES = { amigos: 'goA', macaco: 'goM', regras: 'goR' };
   function pane(k) { $('menu').hidden = !!k; for (const p in PANES) $('p-' + p).hidden = p !== k; if (k === 'amigos' || k === 'macaco') $('p-' + k).querySelector('.slot').append($('nameb')); $('home').scrollTop = 0; $('home').classList.toggle('in', !!k); }
   for (const p in PANES) $(PANES[p]).onclick = () => { pane(p); $('p-' + p).querySelector('.back').focus({ preventScroll: true }); };
+  { const c = site ? (new URLSearchParams(location.search).get('sala') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6) : ''; if (c) { pane('amigos'); $('room').value = c; } } // link de convite: código já preenchido
   const home0 = () => { const k = Object.keys(PANES).find(p => !$('p-' + p).hidden); pane(); if (k) $(PANES[k]).focus({ preventScroll: true }); };
   for (const b of document.querySelectorAll('.back')) b.onclick = home0; addEventListener('keydown', e => { if (e.code === 'Escape' && $('opts').hidden && $('menu').hidden && !$('home').hidden) home0(); });
   $('solo').onclick = () => enter(localNet(), 'treino', true);
   $('create').onclick = () => online(Array.from({ length: 4 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ'[Math.floor(Math.random() * 24)]).join(''));
-  $('joinf').onsubmit = e => { e.preventDefault(); const c = $('room').value.toUpperCase().replace(/[^A-Z0-9]/g, ''); if (c.length < 3) return toast('Digite o código que seu amigo passou'); online(c, true); };
-  const offline = () => { room = null; $('create').disabled = $('join').disabled = true; $('net').textContent = 'Online bloqueado: entre na sua conta Claude e peça ao dono do jogo um convite pelo seu e-mail. O treino funciona.'; };
+  $('joinf').onsubmit = e => { e.preventDefault(); const v = $('room').value, c = (/[?&]sala=(\w+)/i.exec(v)?.[1] || v).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6); $('room').value = c; // aceita também o link colado
+    if (c.length < 3) return toast('Digite o código que seu amigo passou'); online(c, true); };
+  const offline = () => { room = null; $('create').disabled = $('join').disabled = true; $('net').textContent = site ? 'O modo online não carregou. Confira a internet e abra o jogo de novo. O treino funciona.' : 'Online bloqueado: entre na sua conta Claude e peça ao dono do jogo um convite pelo seu e-mail. O treino funciona.'; };
   let back = null;
-  (async () => { try { room = await window.claude?.use?.('room'); } catch {} if (!room) return offline(); $('create').disabled = $('join').disabled = false; $('net').textContent = 'Modo online pronto.'; room.onConnection(() => {}, offline); if (back && !net) online(back); })();
+  (async () => { try { if (site) { await site.ready(); room = site; } else room = await window.claude?.use?.('room'); } catch {} if (!room) return offline(); $('create').disabled = $('join').disabled = false; $('net').textContent = 'Modo online pronto.'; room.onConnection(() => {}, offline); if (back && !net) online(back); })();
   const hot = window.claude?.hot; hot?.snapshot?.(() => ({ code: solo ? '' : code })); hot?.ready?.(d => { const c = String(d?.code || ''); if (/^[A-Z0-9]{3,6}$/.test(c)) { back = c; if (room && !net) online(c); } });
   document.addEventListener('visibilitychange', () => { if (net) { send({ bg: document.hidden ? 1 : 0 }); if (document.hidden && !solo) step(0); } });
 
