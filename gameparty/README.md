@@ -19,6 +19,12 @@ O Gameparty roda em dois lugares, cada um com o seu catálogo:
 
 Sem `config.js` preenchido, o site guarda os jogos só no navegador de cada um.
 
+## Editar um jogo
+
+Em **Meus jogos**, **Editar jogo** abre o estúdio; o que muda ali só vai para a festa ao publicar de novo.
+**Nome e capa** vale na hora, também no jogo publicado, sem mexer no código. O autor também tem o botão
+**Editar jogo** na página do próprio jogo.
+
 ## Ligar a publicação aberta
 
 1. Em https://console.firebase.google.com crie um projeto (o plano grátis, Spark, serve).

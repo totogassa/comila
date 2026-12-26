@@ -65,7 +65,7 @@ function catalogo() {
   const l = [];
   for (const [uid, e] of Object.entries(estantes)) for (const g of Array.isArray(e.items) ? e.items : []) {
     if (!g || !/^[a-z0-9]{4,20}$/.test(g.id)) continue;
-    l.push({ id: g.id, uid, key: uid + '~' + g.id, title: txt(g.title, 60) || 'Sem nome', desc: txt(g.desc, 300), controls: txt(g.controls, 300), from: txt(g.from, 100), nick: nickDe(uid) || txt(g.nick, 24) || 'Alguém', cover: capaValida(g.cover), at: Number(g.at) || 0 });
+    l.push({ id: g.id, uid, key: uid + '~' + g.id, title: txt(g.title, 60) || 'Sem nome', desc: txt(g.desc, 300), controls: txt(g.controls, 300), from: txt(g.from, 100), nick: nickDe(uid) || txt(g.nick, 24) || 'Alguém', cover: capaValida(g.cover), at: Number(g.at) || 0, mod: Number(g.mod) || 0 });
   }
   return [...l, ...daCasa];
 }
@@ -316,12 +316,13 @@ function atualizarListas() {
     || '<div class="vazio"><p>Nenhum jogo com esse nome. Que tal criar?</p></div>');
 
   const pub = new Set((eu && estantes[eu]?.items || []).map(g => g.id));
+  const botoes = id => `<button class="cheio" data-editar="${esc(id)}">Editar jogo</button><button data-dados="${esc(id)}">Nome e capa</button>`;
   const meus = Object.values(rascunhos).sort((a, b) => (b.at || 0) - (a.at || 0));
   // Publicados em outro aparelho e sem rascunho aqui.
   const soPub = catalogo().filter(g => g.uid === eu && !rascunhos[g.id]);
-  trocar($('meus'), meus.map(r => `<div class="cartao">${fotoHtml({ title: r.title, cover: capaValida(r.cover) })}<strong>${esc(r.title || 'Sem nome')}</strong><span class="miudo">${pub.has(r.id) ? 'Publicado' : 'Rascunho'}</span>
-    <div class="linha"><button data-abrir="${esc(r.id)}">Editar</button>${pub.has(r.id) ? `<button data-ver="${esc(r.id)}">Jogar</button>` : ''}<button data-codigo="${esc(r.id)}">Copiar código do jogo</button><button data-apagar="${esc(r.id)}">Apagar</button></div></div>`).join('')
-    + soPub.map(g => `<div class="cartao">${fotoHtml(g)}<strong>${esc(g.title)}</strong><span class="miudo">Publicado</span><div class="linha"><button data-trazer="${g.id}">Editar</button><button data-ver="${g.id}">Jogar</button></div></div>`).join('')
+  trocar($('meus'), meus.map(r => `<div class="cartao">${fotoHtml({ title: r.title, cover: capaValida(r.cover) })}<strong>${esc(r.title || 'Sem nome')}</strong><span class="miudo">${!pub.has(r.id) ? 'Rascunho' : r.pub && r.pub !== soma(r.code) ? 'Publicado. Suas últimas mudanças no jogo ainda não foram publicadas' : 'Publicado'}</span>
+    <div class="linha">${botoes(r.id)}${pub.has(r.id) ? `<button data-ver="${esc(r.id)}">Jogar</button>` : ''}<button data-codigo="${esc(r.id)}">Copiar código do jogo</button><button data-apagar="${esc(r.id)}">Apagar</button></div></div>`).join('')
+    + soPub.map(g => `<div class="cartao">${fotoHtml(g)}<strong>${esc(g.title)}</strong><span class="miudo">Publicado</span><div class="linha">${botoes(g.id)}<button data-ver="${g.id}">Jogar</button></div></div>`).join('')
     || '<div class="vazio"><h2>Seu primeiro jogo começa aqui</h2><p>Descreva uma ideia para o Claude ou escreva o código você mesmo.</p><button class="cheio" data-novo>Criar jogo</button></div>');
   if (vista === 'jogo') atualizarJogo();
   if (vista === 'amigos') desenharAmigos();
@@ -332,14 +333,10 @@ $('meus').onclick = async e => {
   const b = e.target.closest('button'); if (!b) return;
   const d = b.dataset;
   if ('novo' in d) return abrirNovo();
-  if (d.abrir) return abrirRascunho(d.abrir);
+  if (d.editar) return editarJogo(d.editar);
+  if (d.dados) return editarDados(d.dados);
   if (d.ver) { location.hash = 'jogo-' + d.ver; return; }
   if (d.codigo) return copiarJogo(rascunhos[d.codigo]);
-  if (d.trazer) {
-    const g = catalogo().find(g => g.id === d.trazer && g.uid === eu);
-    try { salvarRascunho({ id: g.id, title: g.title, desc: g.desc, controls: g.controls, cover: g.cover, from: g.from, code: await codigoDe(g), chat: [] }); abrirRascunho(g.id); }
-    catch (_) { recado('Não deu para abrir esse jogo agora. Tente de novo.'); }
-  }
   if (d.apagar) {
     const r = rascunhos[d.apagar], publicado = (estantes[eu]?.items || []).some(g => g.id === d.apagar);
     dialogo(`<h2>Apagar ${esc(r.title || 'este jogo')}?</h2><p>${publicado ? 'Ele também sai da festa e ninguém mais poderá jogar.' : 'O código será perdido.'}</p><div class="linha"><button class="cheio" value="ok">Apagar jogo</button><button value="cancelar">Cancelar</button></div>`, async () => {
@@ -353,6 +350,66 @@ $('meus').onclick = async e => {
     });
   }
 };
+// Marca curta do código, para saber se o rascunho difere do que está publicado.
+function soma(c) { let h = 5381; for (let i = 0; i < c.length; i++) h = (h * 33 ^ c.charCodeAt(i)) >>> 0; return h.toString(36) + c.length; }
+// O rascunho de um jogo meu. Busca o publicado quando não há rascunho aqui, ou quando outro aparelho publicou depois e aqui nada mudou.
+async function meuRascunho(id) {
+  const r = rascunhos[id], g = eu && catalogo().find(g => g.id === id && g.uid === eu);
+  if (!g || (r && !(r.pub && g.mod > (r.mod || 0) && r.pub === soma(r.code)))) return r;
+  const code = await codigoDe(g);
+  const novo = { ...r, id, title: g.title, desc: g.desc, controls: g.controls, cover: g.cover, from: g.from, code, chat: r?.chat || [], mod: g.mod, pub: soma(code) };
+  if (atual?.id === id) atual = null;
+  salvarRascunho(novo); return novo;
+}
+async function editarJogo(id) {
+  try { if (await meuRascunho(id)) abrirRascunho(id); } catch (_) { recado('Não deu para abrir esse jogo agora. Tente de novo.'); }
+}
+// Foto do aparelho, cortada em 16:10 e reduzida até caber na estante.
+async function fotoParaCapa(arquivo) {
+  const i = await createImageBitmap(arquivo), c = document.createElement('canvas');
+  c.width = 320; c.height = 200;
+  const e = Math.max(320 / i.width, 200 / i.height), x = c.getContext('2d');
+  x.fillStyle = '#fff'; x.fillRect(0, 0, 320, 200);
+  x.drawImage(i, (320 - i.width * e) / 2, (200 - i.height * e) / 2, i.width * e, i.height * e);
+  for (const q of [.75, .55, .35]) { const u = c.toDataURL('image/jpeg', q); if (u.length < 30000 && capaValida(u)) return u; }
+  throw new Error('capa grande');
+}
+// Muda nome, descrição, como jogar e capa. Em jogo publicado vale na hora para todos, sem mexer no código.
+async function editarDados(id) {
+  let r; try { r = await meuRascunho(id); } catch (_) { /* avisa abaixo */ }
+  if (!r) return recado('Não deu para abrir esse jogo agora. Tente de novo.');
+  const publicado = (estantes[eu]?.items || []).some(g => g.id === id);
+  let capa = null;
+  dialogo(`<h2>Nome e capa</h2><div id="d-capa">${fotoHtml({ title: r.title, cover: capaValida(r.cover) })}</div>
+    <label>Trocar a capa por uma imagem sua<input type="file" id="d-foto" accept="image/*"></label>
+    <label>Nome do jogo<input id="d-titulo" maxlength="60" required value="${esc(r.title)}"></label>
+    <label>Descrição<textarea id="d-desc" maxlength="300" rows="2">${esc(r.desc)}</textarea></label>
+    <label>Como jogar<input id="d-controles" maxlength="300" value="${esc(r.controls)}"></label>
+    ${publicado ? '<p class="miudo">Ao salvar, a mudança aparece para todos.</p>' : ''}<p id="d-erro" role="alert"></p>
+    <div class="linha"><button class="cheio" value="ok">Salvar</button><button value="cancelar" formnovalidate>Cancelar</button></div>`, async (f, b) => {
+    const novo = { title: $('d-titulo').value.trim(), desc: $('d-desc').value.trim(), controls: $('d-controles').value.trim(), cover: capa || r.cover };
+    if (!novo.title) { $('d-erro').textContent = 'Dê um nome ao jogo.'; return; }
+    b.disabled = true; b.textContent = 'Salvando';
+    try {
+      if (publicado) {
+        const d = db.doc('games/' + eu), corpo = (await d.get()).data() || {};
+        const cheio = { ...corpo, items: (corpo.items || []).map(g => g.id === id ? { ...g, ...novo } : g) };
+        if (JSON.stringify(cheio).length > 240000) throw { cheio: true };
+        await d.set(cheio); estantes[eu] = cheio;
+      }
+      Object.assign(r, novo); if (capa) r.capaMinha = true;
+      salvarRascunho(r); fechar(); atualizarListas(); recado('Mudanças salvas.');
+    } catch (e) {
+      b.disabled = false; b.textContent = 'Tentar de novo';
+      $('d-erro').textContent = e?.cheio ? 'Sua estante está cheia. Use uma capa mais simples ou apague um jogo antigo.' : 'Não deu para salvar agora. Nada mudou no jogo.';
+    }
+  });
+  $('d-foto').onchange = async e => {
+    const a = e.target.files[0]; if (!a) return;
+    try { capa = await fotoParaCapa(a); $('d-capa').innerHTML = fotoHtml({ cover: capa }); $('d-erro').textContent = ''; }
+    catch (_) { $('d-erro').textContent = 'Não consegui usar essa imagem. Escolha outra, em JPG ou PNG.'; }
+  };
+}
 async function despublicar(uid, id) {
   const d = db.doc('games/' + uid), s = await d.get(), corpo = s.data();
   if (corpo) await d.set({ ...corpo, items: (corpo.items || []).filter(g => g.id !== id) });
@@ -389,7 +446,7 @@ async function abrirJogo(id) {
   jogo = g;
   $('v-jogo').innerHTML = `<div class="jogo"><div class="jogo-info"><div id="j-palco"></div><h1>${esc(g.title)}</h1>
     <p class="miudo">por <span id="j-autor"></span>${g.from ? '. ' + esc(g.from) : ''}</p>${g.desc ? `<p>${esc(g.desc)}</p>` : ''}${g.controls ? `<p><b>Como jogar:</b> ${esc(g.controls)}</p>` : ''}
-    <div class="linha"><button id="j-curtir" class="cheio"></button>${g.fora ? '' : '<button id="j-remix">Fazer minha versão</button>'}<button id="j-link">Convidar alguém</button>${g.fora && noClaude ? `<a class="botao" href="${esc(g.fora.claude)}" target="_blank" rel="noopener">Abrir na página do ${esc(g.title)}</a>` : ''}${dono && g.uid !== 'casa' && g.uid !== eu ? '<button id="j-tirar">Tirar da festa</button>' : ''}</div></div>
+    <div class="linha">${eu && g.uid === eu ? '<button id="j-editar" class="cheio">Editar jogo</button>' : ''}<button id="j-curtir" class="cheio"></button>${g.fora ? '' : '<button id="j-remix">Fazer minha versão</button>'}<button id="j-link">Convidar alguém</button>${g.fora && noClaude ? `<a class="botao" href="${esc(g.fora.claude)}" target="_blank" rel="noopener">Abrir na página do ${esc(g.title)}</a>` : ''}${dono && g.uid !== 'casa' && g.uid !== eu ? '<button id="j-tirar">Tirar da festa</button>' : ''}</div></div>
     ${g.fora ? '' : '<aside class="jogo-lado"><h2>Recordes</h2><div id="j-placar"></div></aside>'}</div>`;
   $('v-jogo').firstElementChild.classList.toggle('largo', !!g.fora);
   let contou = false;
@@ -410,6 +467,7 @@ async function abrirJogo(id) {
     const v = !meu('likes')[g.key];
     await gravarPartida({ likes: { [g.key]: v } }); atualizarListas();
   };
+  if ($('j-editar')) $('j-editar').onclick = () => editarJogo(g.id);
   if ($('j-remix')) $('j-remix').onclick = async () => {
     try {
       const id = novoId();
@@ -431,7 +489,12 @@ async function abrirJogo(id) {
 }
 function atualizarJogo() {
   if (!jogo) return;
-  if (jogo.procurando) { if (nuvemPronta || catalogo().some(g => g.id === jogo.id)) { if (!jogo.fim) { const { id } = jogo; abrirJogo(id).then(() => { if (jogo?.procurando) jogo.fim = nuvemPronta; }); } } return; }
+  if (jogo.procurando) {
+    const { id, fim } = jogo;
+    if (catalogo().some(g => g.id === id)) abrirJogo(id);
+    else if (nuvemPronta && !fim) { abrirJogo(id); jogo.fim = true; }
+    return;
+  }
   if (!$('j-curtir')) return;
   trocar($('j-autor'), nomeHtml(nickDe(jogo.uid) || jogo.nick, jogo.uid));
   const likes = numeros()(jogo.key).likes, k = jogo.key;
@@ -550,7 +613,7 @@ function salvarRascunho(r) {
 function salvarJa() { clearTimeout(tSalvar); if (!atual || pedindo) return; atual.code = lerCodigo(); atual.title = $('e-titulo').value.trim(); salvarRascunho(atual); }
 function mudou() { if (!atual) return; $('e-salvo').textContent = 'Salvando'; clearTimeout(tSalvar); tSalvar = setTimeout(salvarJa, 500); }
 $('e-titulo').oninput = mudou;
-addEventListener('pagehide', () => { if (atual && !pedindo) salvarJa(); });
+addEventListener('pagehide', () => { if (vista === 'estudio' && atual && !pedindo) salvarJa(); });
 
 function abrirNovo(codigo, aba) {
   const id = novoId();
@@ -737,7 +800,7 @@ $('e-publicar').onclick = async () => {
   if (erroAtual) return recado('Conserte o erro antes de publicar.');
   const r = atual, capa = await palcoE.foto();
   if (!capa && !r.cover) return recado('Rode o jogo primeiro: a imagem dele vira a capa.');
-  if (capa) r.cover = capa;
+  if (capa && !(r.capaMinha && r.cover)) r.cover = capa;
   salvarRascunho(r);
   if (!db || !eu || !podeGravar) return dialogo(`<h2>Mandar o jogo</h2><p>${db && noClaude ? 'Sua conta pode jogar aqui, mas só quem o dono da página convidou como editor publica.' : 'Aqui não há conexão com a festa para publicar.'} Copie o código do jogo e mande para um amigo ou para o dono da página: ele abre em Meus jogos e pode publicar.</p><div class="linha"><button class="cheio" value="ok">Copiar código do jogo</button><button value="cancelar">Fechar</button></div>`, () => { fechar(); copiarJogo(r); });
   const ja = (estantes[eu]?.items || []).some(g => g.id === r.id);
@@ -754,11 +817,12 @@ $('e-publicar').onclick = async () => {
     b.disabled = true; b.textContent = 'Publicando';
     try {
       const d = db.doc('games/' + eu), corpo = (await d.get()).data() || {}, itens = corpo.items || [], velho = itens.find(g => g.id === r.id);
-      const item = { id: r.id, title: r.title, desc: r.desc || '', controls: r.controls || '', from: r.from || '', nick: apelido, cover: r.cover, at: velho?.at || Date.now() };
+      const item = { id: r.id, title: r.title, desc: r.desc || '', controls: r.controls || '', from: r.from || '', nick: apelido, cover: r.cover, at: velho?.at || Date.now(), mod: Date.now() };
       const novo = { nick: apelido, items: [item, ...itens.filter(g => g.id !== r.id)] };
       if (JSON.stringify(novo).length > 240000) throw { cheio: true };
       await db.doc(`games/${eu}/code/${r.id}`).set({ code: r.code });
-      await d.set(novo);
+      await d.set(novo); estantes[eu] = novo;
+      r.pub = soma(r.code); r.mod = item.mod; salvarRascunho(r);
       fechar(); recado(ja ? 'Jogo atualizado.' : 'Publicado! Agora é só chamar a galera.'); location.hash = 'jogo-' + r.id;
     } catch (e) {
       b.disabled = false; b.textContent = 'Tentar de novo';
