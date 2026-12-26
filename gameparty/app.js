@@ -1,0 +1,549 @@
+'use strict';
+{
+// ---------- utilidades ----------
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const txt = (v, n) => (typeof v === 'string' ? v : '').slice(0, n);
+const novoId = () => Array.from(crypto.getRandomValues(new Uint8Array(10)), b => 'abcdefghijkmnpqrstuvwxyz23456789'[b % 32]).join('');
+const guardar = (k, v) => { try { localStorage.setItem('gp.' + k, JSON.stringify(v)); return true; } catch (_) { return false; } };
+const lembrar = (k, d) => { try { return JSON.parse(localStorage.getItem('gp.' + k)) ?? d; } catch (_) { return d; } };
+const capaValida = c => typeof c === 'string' && c.length < 60000 && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(c) ? c : null;
+const plural = (n, um, varios) => n + ' ' + (n === 1 ? um : varios);
+let tRecado;
+const recado = m => { $('recado').textContent = m; clearTimeout(tRecado); tRecado = setTimeout(() => { $('recado').textContent = ''; }, 4500); };
+async function copiar(t, ok) {
+  try { await navigator.clipboard.writeText(t); recado(ok); }
+  catch (_) { dialogo('<h2>Copie o texto</h2><textarea id="d-copia" readonly rows="8"></textarea><div class="linha"><button>Fechar</button></div>'); $('d-copia').value = t; $('d-copia').select(); }
+}
+function dialogo(html, aoEnviar) {
+  const f = $('dlg-corpo'); f.innerHTML = html;
+  f.onsubmit = e => { if (aoEnviar && e.submitter?.value !== 'cancelar') { e.preventDefault(); aoEnviar(f, e.submitter); } };
+  if (!$('dlg').open) $('dlg').showModal();
+}
+const fechar = () => $('dlg').close();
+
+// ---------- dados ----------
+// Compartilhado: games/<autor> guarda a vitrine; games/<autor>/code/<jogo> guarda o código;
+// play/<pessoa> guarda curtidas, partidas e recordes. Rascunhos: neste navegador e em data/users/<eu>.
+let db = null, eu = null, dono = false, podeGravar = true, nuvemPronta = false;
+let estantes = {}, partidas = {};
+let rascunhos = lembrar('rascunhos', {});
+let apelido = lembrar('apelido', '');
+const minhas = lembrar('partidas', { likes: {}, best: {}, plays: {} });
+
+const daCasa = JOGOS_DA_CASA.map((j, i) => ({ ...j, uid: 'casa', key: 'casa~' + j.id, nick: 'Gameparty', cover: 'capas/' + j.id + '.jpg', at: -i }));
+function catalogo() {
+  const l = [];
+  for (const [uid, e] of Object.entries(estantes)) for (const g of Array.isArray(e.items) ? e.items : []) {
+    if (!g || !/^[a-z0-9]{4,20}$/.test(g.id)) continue;
+    l.push({ id: g.id, uid, key: uid + '~' + g.id, title: txt(g.title, 60) || 'Sem nome', desc: txt(g.desc, 300), controls: txt(g.controls, 300), from: txt(g.from, 100), nick: txt(g.nick, 24) || txt(e.nick, 24) || 'Alguém', cover: capaValida(g.cover), at: Number(g.at) || 0 });
+  }
+  return [...l, ...daCasa];
+}
+function numeros() {
+  const n = {}, de = k => n[k] ??= { likes: 0, plays: 0 };
+  const todos = { ...partidas };
+  if (!eu || !todos[eu]) todos['~local'] = minhas;
+  for (const p of Object.values(todos)) {
+    for (const k in p.likes || {}) if (p.likes[k] === true) de(k).likes++;
+    for (const k in p.plays || {}) de(k).plays += Math.max(0, Math.min(9999, Number(p.plays[k]) || 0));
+  }
+  return k => n[k] || { likes: 0, plays: 0 };
+}
+const meu = campo => (eu && partidas[eu] ? partidas[eu][campo] : minhas[campo]) || {};
+async function codigoDe(g) {
+  if (g.code) return g.code;
+  const s = await db.doc(`games/${g.uid}/code/${g.id}`).get();
+  const c = s.data()?.code;
+  if (typeof c !== 'string') throw new Error('sem código');
+  return c;
+}
+// Uma gravação por vez no meu documento de partidas.
+let filaPartida = Promise.resolve();
+function gravarPartida(mudanca) {
+  for (const c in mudanca) if (typeof mudanca[c] === 'object') Object.assign(minhas[c] ??= {}, mudanca[c]);
+  guardar('partidas', minhas);
+  if (!db || !eu || !podeGravar) return Promise.resolve(false);
+  return filaPartida = filaPartida.then(async () => {
+    const d = db.doc('play/' + eu), s = await d.get();
+    const corpo = { ...mudanca, nick: apelido || 'Alguém' };
+    if (s.exists) await d.update(corpo); else await d.set({ likes: {}, best: {}, plays: {}, ...corpo });
+    return true;
+  }).catch(e => { if (e?.code === 'invalid_argument') podeGravar = false; return false; });
+}
+
+async function conectar() {
+  const usar = window.claude?.use;
+  if (!usar) return avisoDb('Você está vendo a versão sem servidor: os jogos que criar ficam neste navegador. Para passar um jogo adiante, use Copiar código do jogo.');
+  const user = await usar('user').catch(() => null);
+  db = await usar('db').catch(() => null);
+  if (!db) return avisoDb('Entre na sua conta Claude para ver os jogos publicados e publicar os seus.');
+  eu = await user?.id?.() ?? null;
+  dono = await user?.isOwner?.() ?? false;
+  if (!eu || await user?.can?.('data.write') === false) podeGravar = false;
+  const espera = setTimeout(() => avisoDb('Os jogos publicados estão demorando para carregar. Os da casa já funcionam.'), 10000);
+  const falhou = () => { clearTimeout(espera); avisoDb('Não deu para carregar os jogos publicados agora. Os da casa continuam funcionando.'); };
+  const ouvir = (nome, guardarEm) => db.collection(nome).onSnapshot(s => {
+    const o = {}; s.docs.forEach(d => { o[d.id] = d.data() || {}; }); guardarEm(o);
+    if (nome === 'games' && !s.metadata.fromCache) { clearTimeout(espera); avisoDb(''); nuvemPronta = true; }
+    atualizarListas();
+  }, falhou);
+  ouvir('games', o => { estantes = o; if (eu && !apelido && o[eu]?.nick) apelido = txt(o[eu].nick, 24); });
+  ouvir('play', o => { partidas = o; });
+  if (eu && podeGravar) try {
+    const s = await db.collection('data/users/' + eu).get();
+    s.docs.forEach(d => { const r = d.data(); if (typeof r?.code === 'string' && (r.at || 0) > (rascunhos[d.id]?.at || 0) && atual?.id !== d.id) rascunhos[d.id] = { ...r, id: d.id }; });
+    guardar('rascunhos', rascunhos); atualizarListas();
+  } catch (_) { /* ficam os deste navegador */ }
+}
+function avisoDb(m) { $('aviso-db').textContent = m; $('aviso-db').hidden = !m; }
+
+// ---------- palco: iframe isolado onde o jogo roda ----------
+const SETAS = { cima: 'M10 3 18 16H2Z', esquerda: 'M3 10 16 2V18Z', direita: 'M17 10 4 2V18Z', baixo: 'M10 17 2 4H18Z' };
+function criarPalco(alvo, ouvintes = {}) {
+  alvo.innerHTML = `<div class="palco"><div class="moldura"></div>
+    <div class="controle"><div class="cruz">${['', 'cima', '', 'esquerda', '', 'direita', '', 'baixo', ''].map(n => n ? `<button type="button" data-t="${n}" aria-label="${n}"><svg viewBox="0 0 20 20"><path d="${SETAS[n]}"/></svg></button>` : '<i></i>').join('')}</div><button type="button" class="acao" data-t="acao">Ação</button></div>
+    <div class="palco-pe"><button type="button" data-r>Recomeçar</button><button type="button" data-c>Tela cheia</button></div></div>`;
+  const palco = alvo.firstElementChild, moldura = palco.querySelector('.moldura'), controle = palco.querySelector('.controle');
+  let quadro = null, codigo = '', pedidoFoto = null;
+  const enviar = m => quadro?.contentWindow?.postMessage(m, '*');
+  controle.querySelectorAll('[data-t]').forEach(b => {
+    const m = ativo => e => { e.preventDefault(); b.classList.toggle('on', ativo); enviar({ gp: 'tecla', nome: b.dataset.t, ativo }); };
+    b.onpointerdown = m(true); b.onpointerup = b.onpointercancel = b.onpointerleave = m(false);
+    b.oncontextmenu = e => e.preventDefault();
+  });
+  const aoReceber = e => {
+    if (!quadro || e.source !== quadro.contentWindow || e.data?.gp !== 1) return;
+    const m = e.data;
+    if (m.t === 'foto') { pedidoFoto?.(capaValida(m.dados)); pedidoFoto = null; }
+    else if (m.t === 'pronto') { if (ouvintes.foco !== false) quadro.focus(); ouvintes.pronto?.(); }
+    else if (m.t === 'fim') ouvintes.fim?.(Number.isFinite(m.pontos) ? Math.round(m.pontos) : 0);
+    else if (m.t === 'erro') ouvintes.erro?.(txt(m.msg, 400), Number(m.linha) || 0);
+    else if (m.t === 'log') ouvintes.log?.(txt(m.msg, 400));
+    else if (m.t === 'comecou') ouvintes.comecou?.();
+  };
+  addEventListener('message', aoReceber);
+  const p = {
+    rodar(c) {
+      codigo = c; moldura.replaceChildren();
+      quadro = document.createElement('iframe');
+      quadro.setAttribute('sandbox', 'allow-scripts'); quadro.title = 'Jogo'; quadro.srcdoc = paginaDoJogo(c);
+      moldura.append(quadro);
+      controle.classList.toggle('usa', /\b(tecla|apertou)\s*\(/.test(c));
+    },
+    espera(html) { quadro = null; codigo = ''; moldura.innerHTML = `<div class="espera">${html}</div>`; },
+    foto: () => new Promise(r => { if (!quadro) return r(null); pedidoFoto = r; enviar({ gp: 'foto' }); setTimeout(() => { if (pedidoFoto === r) { pedidoFoto = null; r(null); } }, 1500); }),
+    fim() { removeEventListener('message', aoReceber); alvo.replaceChildren(); }
+  };
+  palco.querySelector('[data-r]').onclick = () => { if (codigo) p.rodar(codigo); };
+  const cheia = palco.querySelector('[data-c]');
+  cheia.hidden = !palco.requestFullscreen;
+  cheia.onclick = () => (document.fullscreenElement ? document.exitFullscreen() : palco.requestFullscreen()).catch(() => recado('Este navegador não deixou abrir em tela cheia.'));
+  return p;
+}
+
+// ---------- listas ----------
+const fotoHtml = g => `<span class="foto">${g.cover ? `<img src="${esc(g.cover)}" alt="" loading="lazy">` : `<b>${esc(g.title || 'Sem nome')}</b>`}</span>`;
+const trocar = (el, html) => { if (el._html !== html) { el._html = html; el.innerHTML = html; } };
+function atualizarListas() {
+  const n = numeros(), q = $('busca').value.trim().toLowerCase(), ordem = $('ordem').value;
+  let l = catalogo().filter(g => (g.title + ' ' + g.nick + ' ' + g.desc).toLowerCase().includes(q));
+  const valor = { novos: g => g.at, curtidos: g => n(g.key).likes, jogados: g => n(g.key).plays }[ordem];
+  l.sort((a, b) => valor(b) - valor(a) || b.at - a.at);
+  trocar($('grade'), l.map(g => { const k = n(g.key); return `<a class="cartao" href="#jogo-${g.id}">${fotoHtml(g)}<strong>${esc(g.title)}</strong><span class="miudo">por ${esc(g.nick)}</span><span class="miudo">${plural(k.likes, 'curtida', 'curtidas')}, ${plural(k.plays, 'partida', 'partidas')}</span></a>`; }).join('')
+    || '<div class="vazio"><p>Nenhum jogo com esse nome. Que tal criar?</p></div>');
+
+  const pub = new Set((eu && estantes[eu]?.items || []).map(g => g.id));
+  const meus = Object.values(rascunhos).sort((a, b) => (b.at || 0) - (a.at || 0));
+  // Publicados em outro aparelho e sem rascunho aqui.
+  const soPub = catalogo().filter(g => g.uid === eu && !rascunhos[g.id]);
+  trocar($('meus'), meus.map(r => `<div class="cartao">${fotoHtml({ title: r.title, cover: capaValida(r.cover) })}<strong>${esc(r.title || 'Sem nome')}</strong><span class="miudo">${pub.has(r.id) ? 'Publicado' : 'Rascunho'}</span>
+    <div class="linha"><button data-abrir="${esc(r.id)}">Editar</button>${pub.has(r.id) ? `<button data-ver="${esc(r.id)}">Jogar</button>` : ''}<button data-codigo="${esc(r.id)}">Copiar código do jogo</button><button data-apagar="${esc(r.id)}">Apagar</button></div></div>`).join('')
+    + soPub.map(g => `<div class="cartao">${fotoHtml(g)}<strong>${esc(g.title)}</strong><span class="miudo">Publicado</span><div class="linha"><button data-trazer="${g.id}">Editar</button><button data-ver="${g.id}">Jogar</button></div></div>`).join('')
+    || '<div class="vazio"><h2>Seu primeiro jogo começa aqui</h2><p>Descreva uma ideia para o Claude ou escreva o código você mesmo.</p><button class="cheio" data-novo>Criar jogo</button></div>');
+  if (vista === 'jogo') atualizarJogo();
+}
+$('busca').oninput = $('ordem').onchange = atualizarListas;
+
+$('meus').onclick = async e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const d = b.dataset;
+  if ('novo' in d) return abrirNovo();
+  if (d.abrir) return abrirRascunho(d.abrir);
+  if (d.ver) { location.hash = 'jogo-' + d.ver; return; }
+  if (d.codigo) return copiarJogo(rascunhos[d.codigo]);
+  if (d.trazer) {
+    const g = catalogo().find(g => g.id === d.trazer && g.uid === eu);
+    try { salvarRascunho({ id: g.id, title: g.title, desc: g.desc, controls: g.controls, cover: g.cover, from: g.from, code: await codigoDe(g), chat: [] }); abrirRascunho(g.id); }
+    catch (_) { recado('Não deu para abrir esse jogo agora. Tente de novo.'); }
+  }
+  if (d.apagar) {
+    const r = rascunhos[d.apagar], publicado = (estantes[eu]?.items || []).some(g => g.id === d.apagar);
+    dialogo(`<h2>Apagar ${esc(r.title || 'este jogo')}?</h2><p>${publicado ? 'Ele também sai da festa e ninguém mais poderá jogar.' : 'O código será perdido.'}</p><div class="linha"><button class="cheio" value="ok">Apagar jogo</button><button value="cancelar">Cancelar</button></div>`, async () => {
+      try {
+        if (publicado) await despublicar(eu, r.id);
+        if (db && eu && podeGravar) await db.doc(`data/users/${eu}/${r.id}`).delete();
+        delete rascunhos[r.id]; guardar('rascunhos', rascunhos);
+        if (atual?.id === r.id) atual = null;
+        fechar(); atualizarListas(); recado('Jogo apagado.');
+      } catch (_) { fechar(); recado('Não deu para apagar agora. Tente de novo.'); }
+    });
+  }
+};
+async function despublicar(uid, id) {
+  const d = db.doc('games/' + uid), s = await d.get(), corpo = s.data();
+  if (corpo) await d.set({ ...corpo, items: (corpo.items || []).filter(g => g.id !== id) });
+  await db.doc(`games/${uid}/code/${id}`).delete();
+}
+
+// Código de jogo: um texto único para mandar por mensagem e abrir em outro Gameparty.
+const PREFIXO = 'GAMEPARTY1:';
+function copiarJogo(r) {
+  const b = new TextEncoder().encode(JSON.stringify({ title: r.title, desc: r.desc, controls: r.controls, code: r.code, cover: r.cover, nick: apelido }));
+  let s = ''; b.forEach(c => { s += String.fromCharCode(c); });
+  copiar(PREFIXO + btoa(s), 'Código copiado. Quem receber abre em Meus jogos.');
+}
+$('btn-importar').onclick = () => dialogo('<h2>Abrir código de jogo</h2><label>Cole aqui o código que recebeu<textarea id="d-codigo" rows="5"></textarea></label><p id="d-erro" role="alert"></p><div class="linha"><button class="cheio" value="ok">Abrir no estúdio</button><button value="cancelar">Cancelar</button></div>', () => {
+  try {
+    const t = $('d-codigo').value.trim(); if (!t.startsWith(PREFIXO)) throw 0;
+    const j = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(t.slice(PREFIXO.length).replace(/\s/g, '')), c => c.charCodeAt(0))));
+    if (typeof j.code !== 'string') throw 0;
+    const id = novoId();
+    salvarRascunho({ id, title: txt(j.title, 60), desc: txt(j.desc, 300), controls: txt(j.controls, 300), code: j.code.slice(0, 200000), cover: capaValida(j.cover), from: j.nick ? 'Feito por ' + txt(j.nick, 24) : '', chat: [] });
+    fechar(); abrirRascunho(id);
+  } catch (_) { $('d-erro').textContent = 'Esse código está incompleto. Copie tudo, começando por ' + PREFIXO; }
+});
+
+// ---------- página do jogo ----------
+let palcoJogo = null, jogo = null;
+async function abrirJogo(id) {
+  const g = catalogo().find(g => g.id === id);
+  if (!g) {
+    jogo = { id, procurando: true };
+    $('v-jogo').innerHTML = `<div class="vazio"><h1>${db && !nuvemPronta || (window.claude && !db) ? 'Procurando o jogo' : 'Este jogo não está na festa'}</h1><p>Ele pode ter sido retirado pelo autor.</p><a href="#inicio">Ver todos os jogos</a></div>`;
+    return;
+  }
+  jogo = g;
+  $('v-jogo').innerHTML = `<div class="jogo"><div class="jogo-info"><div id="j-palco"></div><h1>${esc(g.title)}</h1>
+    <p class="miudo">por ${esc(g.nick)}${g.from ? '. ' + esc(g.from) : ''}</p>${g.desc ? `<p>${esc(g.desc)}</p>` : ''}${g.controls ? `<p><b>Como jogar:</b> ${esc(g.controls)}</p>` : ''}
+    <div class="linha"><button id="j-curtir" class="cheio"></button><button id="j-remix">Fazer minha versão</button><button id="j-link">Convidar alguém</button>${dono && g.uid !== 'casa' && g.uid !== eu ? '<button id="j-tirar">Tirar da festa</button>' : ''}</div></div>
+    <aside class="jogo-lado"><h2>Recordes</h2><div id="j-placar"></div></aside></div>`;
+  let contou = false;
+  palcoJogo = criarPalco($('j-palco'), {
+    comecou() { if (!contou) { contou = true; gravarPartida({ plays: { [g.key]: (Number(meu('plays')[g.key]) || 0) + 1 } }); } },
+    fim(p) { if (p > 0 && p > (Number(meu('best')[g.key]) || 0)) { recado('Novo recorde seu: ' + p); gravarPartida({ best: { [g.key]: p } }).then(atualizarJogo); atualizarJogo(); } },
+    erro() { recado('Este jogo teve um problema. O autor precisa consertar.'); }
+  });
+  palcoJogo.espera('Carregando o jogo');
+  $('j-curtir').onclick = async () => {
+    if (db && !podeGravar) return recado('Sua conta pode jogar, mas não curtir nesta página.');
+    const v = !meu('likes')[g.key];
+    await gravarPartida({ likes: { [g.key]: v } }); atualizarListas();
+  };
+  $('j-remix').onclick = async () => {
+    try {
+      const id = novoId();
+      salvarRascunho({ id, title: (g.title + ' 2').slice(0, 60), desc: g.desc, controls: g.controls, code: await codigoDe(g), cover: null, from: `Versão de ${g.title}, por ${g.nick}`, chat: [] });
+      abrirRascunho(id);
+    } catch (_) { recado('Não deu para copiar o jogo agora.'); }
+  };
+  $('j-link').onclick = () => window.claude
+    ? dialogo('<h2>Convidar alguém</h2><p>Use o botão Compartilhar do Claude, no alto da página, e copie o link com este jogo aberto. Ele abre direto aqui.</p><div class="linha"><button class="cheio">Entendi</button></div>')
+    : copiar(location.href, 'Link copiado.');
+  if ($('j-tirar')) $('j-tirar').onclick = () => dialogo(`<h2>Tirar ${esc(g.title)} da festa?</h2><p>O jogo deixa de aparecer para todos.</p><div class="linha"><button class="cheio" value="ok">Tirar da festa</button><button value="cancelar">Cancelar</button></div>`, async () => {
+    try { await despublicar(g.uid, g.id); fechar(); location.hash = 'inicio'; } catch (_) { fechar(); recado('Não deu para tirar agora.'); }
+  });
+  atualizarJogo();
+  const p = palcoJogo;
+  try { const c = await codigoDe(g); if (p === palcoJogo) p.rodar(c); }
+  catch (_) { if (p === palcoJogo) p.espera('Não deu para carregar este jogo. Atualize a página para tentar de novo.'); }
+}
+function atualizarJogo() {
+  if (!jogo) return;
+  if (jogo.procurando) { if (nuvemPronta || catalogo().some(g => g.id === jogo.id)) { if (!jogo.fim) { const { id } = jogo; abrirJogo(id).then(() => { if (jogo?.procurando) jogo.fim = nuvemPronta; }); } } return; }
+  if (!$('j-curtir')) return;
+  const likes = numeros()(jogo.key).likes, k = jogo.key;
+  $('j-curtir').textContent = (meu('likes')[k] ? 'Curtido' : 'Curtir') + (likes ? ' (' + likes + ')' : '');
+  $('j-curtir').setAttribute('aria-pressed', !!meu('likes')[k]);
+  const todos = Object.entries(partidas).filter(([u]) => u !== eu).map(([, p]) => ({ n: txt(p.nick, 24) || 'Alguém', b: Number(p.best?.[k]) || 0 }));
+  todos.push({ n: (apelido || 'Você') + (apelido ? ' (você)' : ''), b: Number(meu('best')[k]) || 0 });
+  const l = todos.filter(r => r.b > 0).sort((a, b) => b.b - a.b).slice(0, 10);
+  trocar($('j-placar'), l.length ? `<ol class="placar">${l.map((r, i) => `<li><span>${i + 1}. ${esc(r.n)}</span><b>${r.b}</b></li>`).join('')}</ol>${apelido ? '' : '<button id="j-apelido">Escolher apelido</button>'}` : '<p>Ninguém marcou pontos ainda. O primeiro lugar está livre.</p>');
+  if ($('j-apelido')) $('j-apelido').onclick = () => dialogo('<h2>Seu apelido</h2><label>É o nome que os outros veem nos recordes<input id="d-apelido" maxlength="24" required></label><div class="linha"><button class="cheio" value="ok">Salvar</button></div>', () => {
+    apelido = $('d-apelido').value.trim(); if (!apelido) return; guardar('apelido', apelido); fechar(); gravarPartida({}).then(atualizarJogo); atualizarJogo();
+  });
+}
+
+// ---------- estúdio ----------
+let atual = null, palcoE = null, editor = null, erroAtual = null, desfazer = [], pedindo = null, tSalvar = null, tNuvem = null, carregando = false;
+const lerCodigo = () => editor ? editor.getValue() : $('editor').value;
+function porCodigo(c, rolar) {
+  carregando = true;
+  if (editor) { editor.setValue(c); if (rolar) editor.scrollIntoView({ line: editor.lastLine(), ch: 0 }); } else $('editor').value = c;
+  carregando = false;
+}
+function prepararEditor() {
+  if (editor || !window.CodeMirror) return;
+  editor = CodeMirror.fromTextArea($('editor'), { mode: 'javascript', lineNumbers: true, tabSize: 2, autoCloseBrackets: true, matchBrackets: true, lineWrapping: true, extraKeys: { 'Ctrl-Enter': rodar, 'Cmd-Enter': rodar, Tab: cm => cm.somethingSelected() ? cm.indentSelection('add') : cm.replaceSelection('  '), Esc: cm => cm.getInputField().blur() } });
+  editor.on('change', () => { if (!carregando) mudou(); });
+}
+$('editor').oninput = () => mudou();
+function salvarRascunho(r) {
+  r.at = Date.now(); rascunhos[r.id] = r;
+  const ok = guardar('rascunhos', rascunhos);
+  $('e-salvo').textContent = ok ? 'Salvo' : 'Sem espaço para salvar neste navegador';
+  if (db && eu && podeGravar) { clearTimeout(tNuvem); tNuvem = setTimeout(() => db.doc(`data/users/${eu}/${r.id}`).set(JSON.parse(JSON.stringify(r))).catch(() => {}), 2500); }
+}
+function salvarJa() { clearTimeout(tSalvar); if (!atual || pedindo) return; atual.code = lerCodigo(); atual.title = $('e-titulo').value.trim(); salvarRascunho(atual); }
+function mudou() { if (!atual) return; $('e-salvo').textContent = 'Salvando'; clearTimeout(tSalvar); tSalvar = setTimeout(salvarJa, 500); }
+$('e-titulo').oninput = mudou;
+addEventListener('pagehide', () => { if (atual && !pedindo) salvarJa(); });
+
+function abrirNovo(codigo, aba) {
+  const id = novoId();
+  salvarRascunho({ id, title: '', desc: '', controls: '', code: codigo ?? MODELO, cover: null, from: '', chat: [], novo: codigo === undefined });
+  abrirRascunho(id, aba);
+}
+function abrirRascunho(id, aba) {
+  if (pedindo) pedindo.abort();
+  atual = rascunhos[id]; if (!atual) return;
+  guardar('aberto', { id, aba: aba || (atual.chat?.length || atual.novo ? 'claude' : 'codigo') });
+  montarEstudio.feito = null;
+  if (location.hash === '#estudio') rotear(); else location.hash = 'estudio';
+}
+function montarEstudio() {
+  const a = lembrar('aberto', {}); atual = rascunhos[a.id];
+  if (!atual) { location.hash = 'meus-jogos'; return; }
+  if (montarEstudio.feito === atual.id) return;
+  montarEstudio.feito = atual.id;
+  prepararEditor();
+  desfazer = []; erroAtual = null; mostrarErro();
+  $('e-titulo').value = atual.title || ''; $('e-salvo').textContent = '';
+  porCodigo(atual.code); editor?.clearHistory();
+  palcoE?.fim();
+  palcoE = criarPalco($('e-palco'), {
+    pronto() { mostrarErro(); },
+    erro(msg, linha) { erroAtual = { msg, linha }; mostrarErro(); },
+    log(m) { const l = $('e-log'); l.hidden = false; l.textContent = (l.textContent + m + '\n').slice(-4000); l.scrollTop = l.scrollHeight; }
+  });
+  palcoE.espera('<button type="button" id="e-rodar2">Rodar o jogo</button>'); $('e-rodar2').onclick = rodar;
+  $('e-log').hidden = true; $('e-log').textContent = '';
+  irAba(a.aba || 'claude'); mostrarConversa();
+}
+function irAba(n) {
+  document.querySelectorAll('.abas button').forEach(b => b.setAttribute('aria-selected', b.dataset.aba === n));
+  for (const x of ['claude', 'codigo', 'comandos']) $('aba-' + x).hidden = x !== n;
+  if (n === 'codigo') editor?.refresh();
+  if (atual) guardar('aberto', { id: atual.id, aba: n });
+}
+document.querySelector('.abas').onclick = e => { const n = e.target.dataset.aba; if (n) irAba(n); };
+$('aba-comandos').innerHTML = COMANDOS.map(([t, l]) => `<h3>${t}</h3><dl>${l.map(([c, d]) => `<dt>${esc(c)}</dt><dd>${esc(d)}</dd>`).join('')}</dl>`).join('');
+
+let marca = null;
+function mostrarErro() {
+  $('e-erro').hidden = !erroAtual;
+  if (marca !== null) { editor?.removeLineClass(marca, 'background', 'linha-erro'); marca = null; }
+  if (!erroAtual) return;
+  $('e-erro').firstElementChild.textContent = (erroAtual.linha ? 'Erro na linha ' + erroAtual.linha + ': ' : 'Erro: ') + erroAtual.msg;
+  if (editor && erroAtual.linha) marca = editor.addLineClass(erroAtual.linha - 1, 'background', 'linha-erro');
+}
+function rodar() {
+  if (!atual || pedindo) return;
+  erroAtual = null; mostrarErro(); $('e-log').textContent = ''; $('e-log').hidden = true;
+  salvarJa(); palcoE.rodar(atual.code);
+}
+$('e-rodar').onclick = rodar;
+
+// ---------- Claude ----------
+const REGRAS = () => `Você programa jogos 2D para o Gameparty, uma plataforma em que qualquer pessoa cria jogos. Escreva JavaScript puro para o motor descrito aqui. Os textos do jogo e os comentários ficam em português do Brasil, a não ser que a pessoa peça outra língua.
+
+MOTOR (as funções abaixo já existem; não as redefina):
+${COMANDOS.map(([t, l]) => t + '\n' + l.map(([c, d]) => '- ' + c + ': ' + d).join('\n')).join('\n')}
+
+REGRAS TÉCNICAS
+- Defina function iniciar(), function atualizar(dt) e function desenhar() no nível global. iniciar() recria TODO o estado, pois roda de novo a cada partida; declare as variáveis com let no topo.
+- O motor já mostra a tela de início e a de fim de jogo e cuida de recomeçar. Não faça telas de menu.
+- Não há internet, imagens externas, bibliotecas, DOM, localStorage nem alert. Desenhe tudo com as funções do motor, pixel() ou ctx. Não use emojis nos desenhos.
+- Não chame requestAnimationFrame nem setInterval. Não declare variáveis globais chamadas top, name, parent, window ou document. Nunca faça laços que possam não terminar.
+- Multiplique movimentos por dt. O jogo precisa funcionar com teclado E com toque (toque.x, toque.apertou); no celular há botões para direcionais e 'acao'.
+
+QUALIDADE
+- O jogo é divertido desde o primeiro segundo, começa fácil e fica mais difícil aos poucos, e tem um jeito claro de perder ou ganhar.
+- Capriche no visual: cenário com camadas, personagens reconhecíveis, cores combinando, faíscas, sons e tremor nos momentos certos. Mostre os pontos na tela com bom contraste.
+- Conteúdo adequado para todas as idades. Se o pedido for impróprio, faça uma versão adequada e avise em RESPOSTA.
+- Confira colisões, limites da tela e listas que crescem antes de responder. De preferência até 350 linhas.
+
+FORMATO DA RESPOSTA, exatamente assim, sem mais nada:
+TITULO: nome curto do jogo
+DESCRICAO: uma frase para a vitrine
+CONTROLES: como jogar, em uma frase
+RESPOSTA: uma ou duas frases contando o que você fez
+\`\`\`js
+o código completo do jogo, nunca só um pedaço
+\`\`\``;
+function montarPedido(texto) {
+  const conversa = (atual.chat || []).filter(m => m.q === 'eu').slice(-6, -1).map(m => '- ' + m.t).join('\n');
+  const codigo = lerCodigo();
+  return REGRAS() + (atual.novo ? '\n\nA pessoa quer um jogo NOVO.' : `\n\nA pessoa já tem este jogo${atual.title ? ' ("' + atual.title + '")' : ''}. Mude o que ela pedir e preserve o resto:\n\`\`\`js\n${codigo.slice(0, 120000)}\n\`\`\``)
+    + (conversa && !atual.novo ? '\n\nPedidos anteriores, já atendidos:\n' + conversa : '') + '\n\nPEDIDO DA PESSOA:\n' + texto;
+}
+function lerResposta(t) {
+  const campo = n => (t.match(new RegExp('^\\**' + n + ':\\**\\s*(.+)$', 'mi')) || [])[1]?.trim() || '';
+  const ini = t.match(/```(?:js|javascript)?[ \t]*\n/);
+  let code = '', fechado = false;
+  if (ini) { code = t.slice(ini.index + ini[0].length); const f = code.search(/\n```/); if (f >= 0) { code = code.slice(0, f) + '\n'; fechado = true; } }
+  return { title: campo('TITULO').slice(0, 60), desc: campo('DESCRICAO').slice(0, 300), controls: campo('CONTROLES').slice(0, 300), fala: campo('RESPOSTA'), code, fechado };
+}
+const FALHAS = {
+  rate_limited: 'Muitos pedidos agora, ou seu limite de uso do Claude acabou. Espere um pouco e tente de novo.',
+  not_granted: 'Você não autorizou o Claude nesta página. Atualize a página para escolher de novo, ou continue pela aba Código.',
+  sampling_disabled: 'O Claude não está liberado para a sua conta aqui. Você ainda pode programar pela aba Código.',
+  session_expired: 'Sua sessão terminou. Entre de novo na sua conta Claude.',
+  refused: 'O Claude não quis fazer este pedido. Tente descrever de outro jeito.',
+  prompt_too_large: 'O jogo ficou grande demais para enviar ao Claude.'
+};
+function mostrarConversa(andamento) {
+  const c = $('conversa');
+  const l = (atual.chat || []).map(m => `<div class="fala ${m.q === 'eu' ? 'eu' : 'claude'}">${esc(m.t)}</div>`);
+  if (!l.length) l.push(`<div class="fala claude">${atual.novo ? 'Me conte o jogo que você imaginou: quem é o personagem, o que ele faz e como se perde.' : 'O que você quer mudar neste jogo?'}</div>`);
+  if (andamento) l.push(`<div class="fala claude" id="andamento">${esc(andamento)}</div>`);
+  c.innerHTML = l.join(''); c.scrollTop = c.scrollHeight;
+  $('pedido').placeholder = atual.novo ? 'Um sapo que atravessa o rio pulando em vitórias-régias' : 'Deixe mais rápido e coloque um chefão';
+  $('p-desfazer').hidden = !desfazer.length || !!pedindo;
+  $('p-parar').hidden = !pedindo; $('p-enviar').disabled = $('e-rodar').disabled = $('e-publicar').disabled = !!pedindo;
+  editor?.setOption('readOnly', !!pedindo); $('editor').readOnly = !!pedindo;
+}
+const falar = (q, t) => { atual.chat = [...(atual.chat || []), { q, t: t.slice(0, 4000) }].slice(-30); };
+async function pedir(texto) {
+  texto = texto.trim(); if (!texto || pedindo || !atual) return;
+  clearTimeout(tSalvar);
+  const r = atual, antes = { code: lerCodigo(), title: $('e-titulo').value.trim(), desc: r.desc, controls: r.controls, novo: r.novo };
+  r.code = antes.code; r.title = antes.title;
+  const ctl = pedindo = new AbortController();
+  falar('eu', texto); $('pedido').value = ''; irAba('claude'); mostrarConversa('Pensando no jogo. Costuma levar até um ou dois minutos.');
+  const prompt = montarPedido(texto);
+  // Se a pessoa abrir outro jogo no meio, esta resposta não mexe mais na tela.
+  const aqui = () => atual === r && pedindo === ctl;
+  let fala, novo = null;
+  try {
+    const sample = window.claude?.use ? await window.claude.use('sample').catch(() => null) : null;
+    if (!sample) throw { code: 'sem_claude' };
+    const { text, truncated } = await sample(prompt, { cache: false, signal: ctl.signal, onText({ text }) {
+      if (!aqui()) return;
+      const p = lerResposta(text), a = $('andamento');
+      if (a) a.textContent = p.code ? `Escrevendo o código: ${p.code.split('\n').length} linhas` : 'Planejando o jogo';
+      if (p.code) porCodigo(p.code, true);
+    } });
+    const p = lerResposta(text);
+    if (!p.code.trim() || !p.fechado || truncated) fala = p.code ? 'A resposta veio cortada, então deixei o jogo como estava. Peça algo menor, uma parte por vez.' : (text.trim().slice(0, 1500) || 'Não saiu nenhum código. Tente de novo.');
+    else { novo = p; fala = p.fala || 'Pronto! Aperte para jogar.'; }
+  } catch (e) {
+    fala = e?.code === 'cancelled' ? 'Parei. O jogo ficou como estava.'
+      : e?.code === 'sem_claude' ? 'O Claude só responde quando o Gameparty está aberto no claude.ai. Você pode tocar em Copiar pedido, colar em uma conversa com o Claude e trazer o código para a aba Código.'
+      : FALHAS[e?.code] || 'A conexão com o Claude caiu. O jogo ficou como estava; tente de novo.';
+    if (aqui()) { if (e?.code === 'sem_claude') { $('p-copiar').hidden = false; $('p-copiar').onclick = () => copiar(prompt, 'Pedido copiado.'); } if (e?.code !== 'cancelled' || !$('pedido').value) $('pedido').value = texto; }
+  }
+  const visivel = aqui();
+  if (pedindo === ctl) pedindo = null;
+  if (!rascunhos[r.id]) return;
+  if (novo) {
+    if (visivel) desfazer.push(antes);
+    r.code = novo.code; r.novo = false;
+    if (!r.title || antes.novo) r.title = novo.title || r.title;
+    r.desc = novo.desc || r.desc; r.controls = novo.controls || r.controls;
+  }
+  r.chat = [...r.chat, { q: 'claude', t: fala }].slice(-30);
+  if (visivel) { porCodigo(r.code); $('e-titulo').value = r.title; }
+  salvarRascunho(r);
+  if (visivel) { mostrarConversa(); if (novo && vista === 'estudio') rodar(); }
+}
+$('f-pedido').onsubmit = e => { e.preventDefault(); pedir($('pedido').value); };
+$('pedido').onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); pedir($('pedido').value); } };
+$('p-parar').onclick = () => pedindo?.abort();
+$('p-desfazer').onclick = () => {
+  const a = desfazer.pop(); if (!a) return;
+  Object.assign(atual, a); porCodigo(a.code); $('e-titulo').value = a.title || '';
+  falar('claude', 'Voltei para a versão anterior.'); mostrarConversa(); rodar();
+};
+$('e-consertar').onclick = () => { if (erroAtual) pedir('O jogo parou com este erro' + (erroAtual.linha ? ' na linha ' + erroAtual.linha : '') + ': ' + erroAtual.msg + '. Conserte sem mudar o resto.'); };
+
+// ---------- publicar ----------
+$('e-publicar').onclick = async () => {
+  salvarJa();
+  if (erroAtual) return recado('Conserte o erro antes de publicar.');
+  const r = atual, capa = await palcoE.foto();
+  if (!capa && !r.cover) return recado('Rode o jogo primeiro: a imagem dele vira a capa.');
+  if (capa) r.cover = capa;
+  salvarRascunho(r);
+  if (!db || !eu || !podeGravar) return dialogo(`<h2>Mandar o jogo</h2><p>${db ? 'Sua conta pode jogar aqui, mas só quem o dono da página convidou como editor publica.' : 'Aqui não há conexão com a festa para publicar.'} Copie o código do jogo e mande para um amigo ou para o dono da página: ele abre em Meus jogos e pode publicar.</p><div class="linha"><button class="cheio" value="ok">Copiar código do jogo</button><button value="cancelar">Fechar</button></div>`, () => { fechar(); copiarJogo(r); });
+  const ja = (estantes[eu]?.items || []).some(g => g.id === r.id);
+  dialogo(`<h2>${ja ? 'Atualizar o jogo' : 'Publicar na festa'}</h2><span class="foto"><img src="${esc(r.cover)}" alt="Capa do jogo"></span>
+    <label>Nome do jogo<input id="d-titulo" maxlength="60" required value="${esc(r.title)}"></label>
+    <label>Descrição<textarea id="d-desc" maxlength="300" rows="2">${esc(r.desc)}</textarea></label>
+    <label>Como jogar<input id="d-controles" maxlength="300" value="${esc(r.controls)}"></label>
+    <label>Seu apelido, que todos vão ver<input id="d-apelido" maxlength="24" required value="${esc(apelido)}"></label>
+    <p class="miudo">Quem abre esta página pode jogar e copiar o código para fazer outra versão.</p><p id="d-erro" role="alert"></p>
+    <div class="linha"><button class="cheio" value="ok">${ja ? 'Atualizar' : 'Publicar'}</button><button value="cancelar">Cancelar</button></div>`, async (f, b) => {
+    r.title = $('d-titulo').value.trim(); r.desc = $('d-desc').value.trim(); r.controls = $('d-controles').value.trim(); apelido = $('d-apelido').value.trim();
+    if (!r.title || !apelido) { $('d-erro').textContent = 'Preencha o nome do jogo e o apelido.'; return; }
+    guardar('apelido', apelido); $('e-titulo').value = r.title; salvarRascunho(r);
+    b.disabled = true; b.textContent = 'Publicando';
+    try {
+      const d = db.doc('games/' + eu), corpo = (await d.get()).data() || {}, itens = corpo.items || [], velho = itens.find(g => g.id === r.id);
+      const item = { id: r.id, title: r.title, desc: r.desc || '', controls: r.controls || '', from: r.from || '', nick: apelido, cover: r.cover, at: velho?.at || Date.now() };
+      const novo = { nick: apelido, items: [item, ...itens.filter(g => g.id !== r.id)] };
+      if (JSON.stringify(novo).length > 240000) throw { cheio: true };
+      await db.doc(`games/${eu}/code/${r.id}`).set({ code: r.code });
+      await d.set(novo);
+      fechar(); recado(ja ? 'Jogo atualizado.' : 'Publicado! Agora é só chamar a galera.'); location.hash = 'jogo-' + r.id;
+    } catch (e) {
+      b.disabled = false; b.textContent = 'Tentar de novo';
+      if (e?.code === 'invalid_argument') podeGravar = false;
+      $('d-erro').textContent = e?.cheio ? 'Sua estante está cheia. Apague um jogo antigo para publicar este.' : e?.code === 'quota_exceeded' ? 'O espaço da festa acabou. O dono da página precisa retirar alguns jogos.' : e?.code === 'invalid_argument' ? 'Sua conta não pode publicar aqui. Use Copiar código do jogo, em Meus jogos.' : 'Não deu para publicar agora. Seu jogo está salvo.';
+    }
+  });
+};
+
+// ---------- navegação ----------
+let vista = '';
+function rotear() {
+  const h = location.hash.slice(1), id = h.startsWith('jogo-') ? h.slice(5) : null;
+  const antes = vista;
+  vista = id ? 'jogo' : h === 'estudio' ? 'estudio' : h === 'meus-jogos' ? 'meus' : 'inicio';
+  if ($('dlg').open) fechar();
+  if (antes === 'estudio' && vista !== 'estudio' && atual) { salvarJa(); palcoE?.fim(); palcoE = null; montarEstudio.feito = null; if (pedindo) pedindo.abort(); }
+  if (palcoJogo) { palcoJogo.fim(); palcoJogo = null; } jogo = null;
+  for (const v of ['inicio', 'meus', 'jogo', 'estudio']) $('v-' + v).hidden = v !== vista;
+  document.querySelectorAll('[data-nav]').forEach(a => { if (a.dataset.nav === (vista === 'meus' ? 'meus-jogos' : vista)) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  if (vista === 'jogo') abrirJogo(id);
+  if (vista === 'estudio') montarEstudio();
+  atualizarListas();
+  scrollTo(0, 0);
+}
+addEventListener('hashchange', rotear);
+$('btn-novo').onclick = () => abrirNovo();
+$('btn-programar').onclick = () => abrirNovo(MODELO, 'codigo');
+$('f-ideia').onsubmit = e => {
+  e.preventDefault(); const t = $('ideia').value.trim();
+  if (!t) { $('ideia').focus(); return recado('Conte primeiro como é o jogo.'); }
+  abrirNovo(); $('ideia').value = ''; guardar('ideia', '');
+  // O estúdio monta no hashchange; o pedido sai logo depois.
+  addEventListener('hashchange', () => pedir(t), { once: true });
+};
+$('ideia').value = lembrar('ideia', ''); $('ideia').oninput = () => guardar('ideia', $('ideia').value);
+
+// Bandeirinhas do topo.
+{
+  const cores = ['#ffd23f', '#ff8fb1', '#ffffff', '#1f3fd6', '#38b765', '#ff8a1f'], n = 26, l = 1300;
+  const fio = (y0, queda, dx, k) => {
+    const y = x => y0 + Math.sin((x + dx) / l * Math.PI * 3) ** 2 * queda;
+    let p = '', f = '';
+    for (let x = -20; x <= l + 20; x += 20) p += (p ? 'L' : 'M') + x + ' ' + y(x).toFixed(1);
+    for (let i = 0; i < n; i++) { const a = i * l / n + 6, b = a + 34, t = y(a), u = y(b); f += `<path d="M${a} ${t}L${b} ${u}V${u + 42}L${a + 17} ${(t + u) / 2 + 30}L${a} ${t + 42}Z" fill="${cores[(i * 5 + k) % 6]}"/>`; }
+    return f + `<path d="${p}" fill="none" stroke="#fff" stroke-width="2"/>`;
+  };
+  $('varal').innerHTML = `<svg viewBox="0 0 ${l} 112" preserveAspectRatio="xMidYMin slice">${fio(-14, 14, 200, 2)}${fio(26, 34, 0, 0)}</svg>`;
+}
+rotear();
+conectar();
+}
