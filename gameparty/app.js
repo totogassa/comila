@@ -205,9 +205,20 @@ usarVideogame(lembrar('videogame', 'normal'));
 const usarControle = v => { document.documentElement.dataset.controle = v === 'setas' ? 'setas' : 'joystick'; };
 usarControle(lembrar('controle', 'joystick'));
 const CONTROLES = { joystick: ['Joystick', '<svg viewBox="0 0 96 72"><circle cx="48" cy="36" r="32" fill="#ff8fb1"/><circle cx="58" cy="29" r="16" fill="#e8402a"/></svg>'], setas: ['Setas', '<svg viewBox="0 0 96 72"><path d="M37 3h22v22h22v22H59v22H37V47H15V25h22Z" fill="#ff8fb1"/><path d="M48 8l6 9H42ZM48 64l6-9H42ZM20 36l9-6v12ZM76 36l-9-6v12Z" fill="#e8402a"/></svg>'] };
+// Quem programa os jogos: nome, explicação, modelo e o tipo que o claude.ai usa se a conta não tiver o modelo.
+const MODELOS = {
+  opus: ['Claude Opus 5.6', 'Recomendado para jogos', 'claude-opus-5-6', 'complex'],
+  fable: ['Claude Fable 5.2', 'Para ideias bem complicadas', 'claude-fable-5-2', 'complex'],
+  sonnet: ['Claude Sonnet 5.6', 'Equilibrado', 'claude-sonnet-5-6', 'default'],
+  haiku: ['Claude Haiku 5.5', 'Para jogos simples', 'claude-haiku-5-5', 'default']
+};
+let modeloEscolhido = 'opus';
+const usarModelo = v => { modeloEscolhido = Object.hasOwn(MODELOS, v) ? v : 'opus'; };
+usarModelo(lembrar('modelo', 'opus'));
+const AJUSTES = { video: ['videogame', usarVideogame], controle: ['controle', usarControle], modelo: ['modelo', usarModelo] };
 $('btn-config').onclick = () => {
-  dialogo(`<h2>Configurações</h2><fieldset class="escolhas"><legend>Videogame</legend>${Object.entries(VIDEOGAMES).map(([v, [n, d]]) => `<label><input type="radio" name="video" value="${v}"${document.documentElement.dataset.video === v ? ' checked' : ''}>${d}<span>${n}</span></label>`).join('')}</fieldset><fieldset class="escolhas"><legend>Controle no celular</legend>${Object.entries(CONTROLES).map(([v, [n, d]]) => `<label><input type="radio" name="controle" value="${v}"${document.documentElement.dataset.controle === v ? ' checked' : ''}>${d}<span>${n}</span></label>`).join('')}</fieldset><p class="miudo">Vale para todos os jogos criados aqui, só para você. O Comila tem controles próprios.</p><div class="linha"><button class="cheio">Pronto</button></div>`);
-  $('dlg-corpo').querySelectorAll('.escolhas').forEach(f => { f.onchange = e => { (e.target.name === 'video' ? usarVideogame : usarControle)(e.target.value); guardar(e.target.name === 'video' ? 'videogame' : 'controle', e.target.value); }; });
+  dialogo(`<h2>Configurações</h2><fieldset class="escolhas"><legend>Videogame</legend>${Object.entries(VIDEOGAMES).map(([v, [n, d]]) => `<label><input type="radio" name="video" value="${v}"${document.documentElement.dataset.video === v ? ' checked' : ''}>${d}<span>${n}</span></label>`).join('')}</fieldset><fieldset class="escolhas"><legend>Controle no celular</legend>${Object.entries(CONTROLES).map(([v, [n, d]]) => `<label><input type="radio" name="controle" value="${v}"${document.documentElement.dataset.controle === v ? ' checked' : ''}>${d}<span>${n}</span></label>`).join('')}</fieldset><p class="miudo">Vale para todos os jogos criados aqui, só para você. O Comila tem controles próprios.</p><fieldset class="escolhas"><legend>Quem faz os jogos</legend>${Object.entries(MODELOS).map(([v, [n, d]]) => `<label><input type="radio" name="modelo" value="${v}"${modeloEscolhido === v ? ' checked' : ''}><span>${n}</span><span class="miudo">${d}</span></label>`).join('')}</fieldset><p class="miudo">${noClaude ? 'Vale para os seus próximos pedidos. Se a sua conta não tiver o modelo escolhido, outro responde e o estúdio avisa.' : 'Neste site, escolha o mesmo modelo na conversa do claude.ai em que colar o pedido.'}</p><div class="linha"><button class="cheio">Pronto</button></div>`);
+  $('dlg-corpo').querySelectorAll('.escolhas').forEach(f => { f.onchange = e => { const [chave, usar] = AJUSTES[e.target.name]; usar(e.target.value); guardar(chave, e.target.value); }; });
 };
 
 // ---------- listas ----------
@@ -501,14 +512,12 @@ $('p-colar').onclick = () => dialogo('<h2>Colar resposta do Claude</h2><label>Co
   porCodigo(atual.code); $('e-titulo').value = atual.title; $('pedido').value = '';
   fechar(); mostrarConversa(); rodar();
 });
-// Quem programa os jogos. Se a conta da pessoa não tiver este modelo, o claude.ai usa outro e o estúdio avisa.
-const MODELO_CLAUDE = { model: 'claude-opus-5-6', modelTier: 'complex' }, NOME_CLAUDE = 'Claude Opus 5.6';
 async function pedir(texto) {
   texto = texto.trim(); if (!texto || pedindo || !atual) return;
   clearTimeout(tSalvar);
   const r = atual, antes = { code: lerCodigo(), title: $('e-titulo').value.trim(), desc: r.desc, controls: r.controls, novo: r.novo };
   r.code = antes.code; r.title = antes.title;
-  const ctl = pedindo = new AbortController();
+  const ctl = pedindo = new AbortController(), [nomeModelo, , model, modelTier] = MODELOS[modeloEscolhido];
   falar('eu', texto); $('pedido').value = ''; irAba('claude'); mostrarConversa('Pensando no jogo. Costuma levar até um ou dois minutos.');
   const prompt = montarPedido(texto);
   // Se a pessoa abrir outro jogo no meio, esta resposta não mexe mais na tela.
@@ -517,7 +526,7 @@ async function pedir(texto) {
   try {
     const sample = noClaude ? await window.claude.use('sample').catch(() => null) : null;
     if (!sample) throw { code: 'sem_claude' };
-    const { text, truncated, modelApplied } = await sample(prompt, { ...MODELO_CLAUDE, cache: false, signal: ctl.signal, onText({ text }) {
+    const { text, truncated, modelApplied } = await sample(prompt, { model, modelTier, cache: false, signal: ctl.signal, onText({ text }) {
       if (!aqui()) return;
       const p = lerResposta(text), a = $('andamento');
       if (a) a.textContent = p.code ? `Escrevendo o código: ${p.code.split('\n').length} linhas` : 'Planejando o jogo';
@@ -525,10 +534,10 @@ async function pedir(texto) {
     } });
     const p = lerResposta(text);
     if (!p.code.trim() || !p.fechado || truncated) fala = p.code ? 'A resposta veio cortada, então deixei o jogo como estava. Peça algo menor, uma parte por vez.' : (text.trim().slice(0, 1500) || 'Não saiu nenhum código. Tente de novo.');
-    else { novo = p; fala = (p.fala || 'Pronto! Aperte para jogar.') + (modelApplied ? '' : `\n\nAviso: o ${NOME_CLAUDE} não estava disponível para a sua conta agora, então outro modelo do Claude fez esta versão.`); }
+    else { novo = p; fala = (p.fala || 'Pronto! Aperte para jogar.') + (modelApplied ? '' : `\n\nAviso: o ${nomeModelo} não estava disponível para a sua conta agora, então outro modelo do Claude fez esta versão.`); }
   } catch (e) {
     fala = e?.code === 'cancelled' ? 'Parei. O jogo ficou como estava.'
-      : e?.code === 'sem_claude' ? `Neste site eu não respondo direto. Toque em Copiar pedido, cole em uma conversa em claude.ai com o ${NOME_CLAUDE} escolhido, copie a resposta inteira e toque em Colar resposta.`
+      : e?.code === 'sem_claude' ? `Neste site eu não respondo direto. Toque em Copiar pedido, cole em uma conversa em claude.ai com o ${nomeModelo} escolhido, copie a resposta inteira e toque em Colar resposta.`
       : FALHAS[e?.code] || 'A conexão com o Claude caiu. O jogo ficou como estava; tente de novo.';
     if (aqui()) { if (e?.code === 'sem_claude') { $('p-copiar').hidden = $('p-colar').hidden = false; $('p-copiar').onclick = () => copiar(prompt, 'Pedido copiado.'); } if (e?.code !== 'cancelled' || !$('pedido').value) $('pedido').value = texto; }
   }
