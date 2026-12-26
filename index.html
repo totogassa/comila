@@ -85,6 +85,7 @@ label{display:block;font-weight:600;margin-bottom:4px}
 #feed{left:50%;transform:translateX(-50%);bottom:18px;text-align:center;font-weight:600;font-size:16px;width:min(460px,calc(100cqw - 380px))}
 #fxs{left:14px;top:84px;display:grid;gap:5px;width:118px}.fx{background:#07321cd0;border-radius:9px;padding:3px 8px 5px;font-weight:600;font-size:14px;line-height:1.2;text-shadow:none;color:var(--c)}.fx i{display:block;height:4px;border-radius:2px;background:var(--c);margin-top:3px}
 #talk{position:absolute;left:14px;bottom:86px;min-height:40px;padding:4px 14px}#calls{position:absolute;left:92px;bottom:86px;display:grid;grid-template-columns:auto auto;gap:6px;z-index:3}#calls button{min-height:44px;white-space:nowrap}
+#tipx{pointer-events:auto;flex:none;min-height:44px;width:44px;margin:-6px -14px -6px 0;padding:0;border:0;border-left:3px solid var(--ink);border-radius:0;background:none;box-shadow:none;font-size:20px}#tip:not([hidden]){display:flex;align-items:center;gap:10px}
 #tip{left:50%;transform:translateX(-50%);bottom:58px;width:max-content;max-width:min(400px,calc(100cqw - 420px));background:var(--ban);color:var(--ink);border:3px solid var(--ink);border-radius:14px;padding:6px 14px;font-weight:600;font-size:16px;line-height:1.25;text-align:center;text-shadow:none;text-wrap:balance}
 #tr{position:absolute;right:138px;bottom:100px;width:76px;height:76px;border-radius:50%;padding:0;font-size:15px;touch-action:none}#tr.key{right:20px;bottom:20px;width:auto;height:auto;border-radius:16px;padding:8px 18px}
 #stars{margin-top:6px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap}#stars div{background:#07321ce6;border-radius:12px;padding:5px 12px;text-shadow:none;line-height:1.2;font-size:14px}#stars b{display:block;color:var(--ban);font-size:16px}#xpw{flex-basis:100%;display:flex;gap:10px;align-items:center;justify-content:center;font-size:15px}#xpw .bar2{width:170px;margin:0}
@@ -220,7 +221,7 @@ label{display:block;font-weight:600;margin-bottom:4px}
   <div class="hud" id="ammo"><canvas id="wi" width="120" height="120"></canvas><div><b id="an"></b><span id="al"></span><span id="dl"></span></div></div>
   <div class="hud" id="fxs"></div>
   <button class="small" id="talk" aria-expanded="false" aria-controls="calls" hidden>Falar</button><div id="calls" role="group" aria-label="Falas rápidas" hidden><button class="small" data-k="0"></button><button class="small" data-k="1"></button><button class="small" data-k="2"></button><button class="small" data-k="3"></button></div>
-  <div class="hud" id="tip" role="status" hidden></div>
+  <div class="hud" id="tip" hidden><span id="tipt" role="status"></span><button id="tipx" aria-label="Parar de ver as dicas">✕</button></div>
   <div class="hud" id="mid"><div class="big" id="midb"></div><p id="midp"></p></div>
   <div class="hud" id="cagep" hidden>Abrindo a jaula<div><i id="cageb"></i></div></div>
   <div class="hud" id="feed" role="status"></div>
@@ -230,7 +231,7 @@ label{display:block;font-weight:600;margin-bottom:4px}
   <div id="story" hidden role="dialog" aria-label="A história de Comila"><div id="pages"></div><div id="sbar"><button class="small" id="muteS">Som</button><p id="skipt" role="status"></p><button class="small go" id="skip">Pular</button></div></div>
   <div id="end" hidden><div><h2 id="endt"></h2><p id="endw"></p><div id="stars"></div></div><div><div id="xpw" hidden><span id="xpt"></span><div class="bar2"><i id="xpb"></i></div></div><p id="score"></p><p id="endc"></p></div></div>
 </section>
-<div class="over" id="opts" hidden role="dialog" aria-modal="true" aria-labelledby="optn"><div><h2 id="optn">Ajustes</h2><div id="optl"></div><div class="row"><button class="small" id="optm">Desligar som</button><button class="small" id="optt">Rever as dicas</button><button class="small go" id="optx">Pronto</button></div></div></div>
+<div class="over" id="opts" hidden role="dialog" aria-modal="true" aria-labelledby="optn"><div><h2 id="optn">Ajustes</h2><div id="optl"></div><div class="row"><button class="small" id="optm">Desligar som</button><button class="small" id="optt">Desligar dicas</button><button class="small go" id="optx">Pronto</button></div></div></div>
 <div id="toast" role="status" hidden></div>
 </div>
 <script src="three.min.js"></script><script src="sim.js"></script><script src="models.js"></script><script src="music.js"></script><script src="view.js"></script><script src="comic.js"></script><script src="online.js"></script><script src="game.js"></script>

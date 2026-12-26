@@ -227,7 +227,7 @@
   function hear(peers, dt) { emT = Math.max(0, emT - dt); for (const [id, c] of calls) if ((c.t -= dt) <= 0) calls.delete(id); for (const q of peers) { const E = q.presence.em; if (q.sameTab || !Array.isArray(E)) continue; const n = num(E[0]), was = heard.get(q.peer); heard.set(q.peer, n); if (was !== undefined && n > was) voice(q.peer, clamp(num(E[1]) | 0, 0, 3)); } for (const q of peers) if (!q.sameTab && !heard.has(q.peer)) heard.set(q.peer, 0); }
   const heard = new Map(); $('talk').onclick = () => talk(!talking); $('calls').onclick = e => { const b = e.target.closest('button'); if (b) shout(+b.dataset.k); };
 
-  // ---- Dicas dentro da partida, uma de cada vez, só até a pessoa fazer aquilo uma vez.
+  // ---- Dicas dentro da partida, uma de cada vez, cada uma aparece uma vez só (ou some antes, se a pessoa já fizer aquilo).
   const cam0 = { y: 0, d: 0 };
   const TIPS = [
     { on: (m, g) => G.ph === 'hide' ? !g : S.live(G), t: () => touch ? 'Arraste o dedo do lado esquerdo para andar' : 'Ande com W, A, S e D', ok: m => m.mv },
@@ -241,13 +241,16 @@
     { on: (m, g) => S.live(G) && g, t: () => touch ? 'Chegue perto de um macaco e toque em Agarrar' : 'Chegue perto de um macaco e clique para agarrar', ok: (m, g) => g && m.fr > 0 },
     { on: (m, g) => S.live(G) && g && !(m.rd > 0), t: () => touch ? 'Toque em Rugir para descobrir quem está escondido' : 'Aperte R para rugir e descobrir quem está escondido', ok: (m, g) => g && m.rd > 0 }
   ];
-  let tipI = -1, tipT = 0;
+  let tipI = -1, tipT = 0; const NOTIP = (1 << TIPS.length) - 1; // todas vistas = dicas desligadas
+  const tipsOn = on => { me.dk = on ? 0 : NOTIP; save(); tipI = -1; tipT = 0; $('tip').hidden = true; toast(on ? 'Dicas ligadas' : 'Dicas desligadas. Para ver de novo, vá em Ajustes.'); };
+  $('tipx').onclick = e => { e.currentTarget.blur(); tipsOn(false); };
   function tips(m, g, dt) {
     cam0.d += Math.abs(look.yaw - cam0.y); cam0.y = look.yaw;
     if (!m || G.ph === 'end' || comic()) { tipI = -1; $('tip').hidden = true; return; }
     TIPS.forEach((t, i) => { if (!(me.dk & 1 << i) && t.on(m, g) && t.ok(m, g)) { me.dk |= 1 << i; save(); if (i === tipI) { beep(700, 1100, .12, 'triangle', .1); tipT = 0; } } });
-    if ((tipT -= dt) <= 0 || (tipI >= 0 && (!TIPS[tipI].on(m, g) || me.dk & 1 << tipI))) { const pr = [6, 5, 7, 8, 0, 1, 2, 4, 3, 9]; tipI = pr.find(i => !(me.dk & 1 << i) && TIPS[i].on(m, g)) ?? -1; tipT = tipI < 0 ? .3 : 7; }
-    $('tip').hidden = tipI < 0 || !$('cagep').hidden && tipI !== 6; if (tipI >= 0) set('tip', TIPS[tipI].t());
+    if ((tipT -= dt) <= 0 && tipI >= 0 && !(me.dk & 1 << tipI)) { me.dk |= 1 << tipI; save(); }
+    if (tipT <= 0 || (tipI >= 0 && (!TIPS[tipI].on(m, g) || me.dk & 1 << tipI))) { const pr = [6, 5, 7, 8, 0, 1, 2, 4, 3, 9]; tipI = pr.find(i => !(me.dk & 1 << i) && TIPS[i].on(m, g)) ?? -1; tipT = tipI < 0 ? .3 : 7; }
+    $('tip').hidden = tipI < 0 || !$('cagep').hidden && tipI !== 6; if (tipI >= 0) set('tipt', TIPS[tipI].t());
   }
 
   // ---- Acontecimentos: som, partículas, avisos
@@ -481,10 +484,10 @@ set('score', !m ? '' : g ? `Você ganhou ${num(m.$)} moedas` : `Você comeu ${nu
   // ---- Ajustes: som, câmera e qualidade, só desta pessoa
   const OPT = [['sf', 'Efeitos sonoros', 0, 10, v => v * 10 + '%'], ['mm', 'Música da partida', 0, 10, v => v * 10 + '%'], ['mv', 'Música do lobby', 0, 10, v => v * 10 + '%'], ['se', 'Rapidez da câmera', 1, 10, v => String(v)], ['gq', 'Qualidade dos gráficos', 0, 2, v => ['Auto', 'Leve', 'Bonita'][v]]];
   $('optl').innerHTML = OPT.map(([k, n]) => `<div class="opt"><span id="ol-${k}">${n}</span><div class="step" role="group" aria-labelledby="ol-${k}"><button data-k="${k}" data-d="-1" aria-label="Diminuir">−</button><b id="ov-${k}" role="status"></b><button data-k="${k}" data-d="1" aria-label="Aumentar">+</button></div></div>`).join('');
-  const optL = () => { for (const [k, , a, b, f] of OPT) { $('ov-' + k).textContent = f(me[k]); const [l, , r] = $('ov-' + k).parentElement.children; l.disabled = me[k] <= a; r.disabled = me[k] >= b; } $('optm').textContent = me.mute ? 'Ligar som' : 'Desligar som'; };
+  const optL = () => { for (const [k, , a, b, f] of OPT) { $('ov-' + k).textContent = f(me[k]); const [l, , r] = $('ov-' + k).parentElement.children; l.disabled = me[k] <= a; r.disabled = me[k] >= b; } $('optm').textContent = me.mute ? 'Ligar som' : 'Desligar som'; $('optt').textContent = me.dk === NOTIP ? 'Ligar dicas' : 'Desligar dicas'; };
   $('optl').onclick = e => { const b = e.target.closest('button'); if (!b) return; const o = OPT.find(q => q[0] === b.dataset.k); me[o[0]] = clamp(me[o[0]] + +b.dataset.d, o[2], o[3]); save(); if (o[0] === 'gq' && V.ok) V.quality(me.gq); mvolL(); optL(); if (o[0] === 'sf') beep(500, 900, .12); };
   const opts = v => { $('opts').hidden = !v; if (v) { keys.clear(); if (document.pointerLockElement) document.exitPointerLock(); optL(); $('optx').focus({ preventScroll: true }); } };
-  for (const i of ['optH', 'optG', 'optP']) $(i).onclick = () => opts(true); $('optx').onclick = () => opts(false); $('optm').onclick = () => { mute(); optL(); }; $('optt').onclick = () => { me.dk = 0; save(); toast('As dicas vão aparecer de novo'); }; addEventListener('keydown', e => { if (e.code === 'Escape' && !$('opts').hidden) opts(false); });
+  for (const i of ['optH', 'optG', 'optP']) $(i).onclick = () => opts(true); $('optx').onclick = () => opts(false); $('optm').onclick = () => { mute(); optL(); }; $('optt').onclick = () => { tipsOn(me.dk === NOTIP); optL(); }; addEventListener('keydown', e => { if (e.code === 'Escape' && !$('opts').hidden) opts(false); });
   if (V.ok && me.gq) V.quality(me.gq);
 
   // ---- Início
